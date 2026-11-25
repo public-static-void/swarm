@@ -213,7 +213,7 @@ const RUST_BUILD_AGENTS = ["artisan.md"];
 const SANCTIONED_CARGO_RUN_COMMANDS = [];
 const ARTISAN_HEADLESS_COMMANDS = [
   "git rm*", "npm install --save-dev*", "npm install*", "npm update*", "npm ci*", "bun install*",
-  "poetry install*", "cargo build*", "composer install*",
+  "poetry install*", "poetry run*", "cargo build*", "composer install*",
   "make test*", "make build*", "go get*", "go install*",
   "uv run*", "uv sync*", "pip install*",
   "poetry add*", "poetry update*", "poetry lock*",
@@ -250,6 +250,49 @@ const COMMITTER_PLAN_SPEC_READ = ["knowledge/plan-*.md", "knowledge/spec-*.md"];
 // design (shell growth deserves review); a narrower grant inside a listed
 // family stays green.
 const OVERSEER_SHELL_FAMILIES = ["mkdir"];
+
+// Execution verbs that make a bare `<tool> <verb>` grant a runner. The
+// wildcard-strip equality check cannot see this shape — the stripped string is
+// not a FORBIDDEN_BARE member — so the classifier names the verbs explicitly
+// instead of relying on exact comparison.
+const RUNNER_SHAPED_VERBS = ["run", "exec", "shell", "repl", "x", "script", "python", "-m"];
+
+// Inspection subcommands: a forbidden tool invoked with one of these reads
+// state instead of running code — version/help flags, read-only subcommands,
+// and the dependency-scan probes.
+const PROBE_SUBCOMMANDS = [
+  "--version", "--help", "-V", "-h", "version",
+  "check", "clippy", "fmt", "metadata", "audit", "list", "show", "freeze",
+  "info", "search", "inspect", "ls", "describe", "verify", "toolchain", "env", "config",
+];
+
+// Per-role runner sanctions, read from the standing grant data: the scan
+// probes their owning role list, the implementation role's headless
+// toolchain, and the deliberately empty cargo-run allow set. Sanction lives
+// in data the suite already maintains, never in prose.
+function sanctionedRunnerGrant(agentFile, pattern) {
+  if (SANCTIONED_CARGO_RUN_COMMANDS.includes(pattern)) return true;
+  if (SCAN_COMMAND_AGENTS[pattern]?.includes(agentFile)) return true;
+  return agentFile === "artisan.md" && ARTISAN_HEADLESS_COMMANDS.includes(pattern);
+}
+
+// Classifies one shell grant of one agent file per the permission-entry
+// contract: strip the trailing wildcard, classify {bare-forbidden |
+// probe-of-forbidden-tool | runner-shape | other}, consult the role's runner
+// sanction, and return offenders as { file, pattern }[] (empty = pass). The
+// runner-shape verdict covers the exact two-token `<tool> <verb>` form the
+// equality check is blind to; a scoped target such as `npm run lint*`
+// classifies as other unless one of its tokens is a probe subcommand.
+function runnerShapeOffenders(agentFile, pattern) {
+  const tokens = pattern.replace(/\*+$/, "").split(/\s+/).filter(Boolean);
+  if (tokens.length === 0 || !FORBIDDEN_BARE.includes(tokens[0])) return [];
+  if (tokens.length === 1) return [{ file: agentFile, pattern }];
+  if (tokens.slice(1).some((t) => PROBE_SUBCOMMANDS.includes(t))) return [];
+  if (tokens.length === 2 && RUNNER_SHAPED_VERBS.includes(tokens[1])) {
+    return sanctionedRunnerGrant(agentFile, pattern) ? [] : [{ file: agentFile, pattern }];
+  }
+  return [];
+}
 
 // Least-scope findings for an overseer permission rule set: deny-by-default
 // present, shell allows family-closed with no bare grants, read/edit/glob
@@ -575,6 +618,42 @@ describe("agent permission allowlists", () => {
         }
       }
     }
+    expect(offenders).toEqual([]);
+  });
+
+  it("flags runner-shape grants for roles without a runner sanction", () => {
+    expect(runnerShapeOffenders("analyzer.md", "uv run*")).toEqual([
+      { file: "analyzer.md", pattern: "uv run*" },
+    ]);
+    expect(runnerShapeOffenders("analyzer.md", "poetry run*")).toEqual([
+      { file: "analyzer.md", pattern: "poetry run*" },
+    ]);
+  });
+
+  it("passes probes, scan probes, and sanctioned headless grants", () => {
+    const probePatterns = [
+      "uv --version*", "poetry check*",
+      "cargo check*", "cargo clippy*",
+    ];
+    for (const pattern of probePatterns) {
+      expect(runnerShapeOffenders("analyzer.md", pattern)).toEqual([]);
+    }
+    for (const file of ["analyzer.md", "inspector.md", "artisan.md"]) {
+      expect(runnerShapeOffenders(file, "npm run audit*")).toEqual([]);
+    }
+    const sanctionedArtisan = [
+      "uv run*", "uv sync*", "poetry run*",
+      "docker compose exec*", "npm install*",
+    ];
+    for (const pattern of sanctionedArtisan) {
+      expect(runnerShapeOffenders("artisan.md", pattern)).toEqual([]);
+    }
+  });
+
+  it("sweeps every agent definition for unsanctioned runner-shape grants", () => {
+    const offenders = files.flatMap((f) =>
+      entriesByFile.get(f).flatMap(({ pattern }) => runnerShapeOffenders(f, pattern))
+    );
     expect(offenders).toEqual([]);
   });
 
