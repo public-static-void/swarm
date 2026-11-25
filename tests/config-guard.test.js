@@ -4748,6 +4748,10 @@ const RESIDUE_FORBIDDEN = [
   { phrase: "records the full dispatch text as the audit trail", file: "README.md" },
   { phrase: "audit script only", file: "README.md" },
   { phrase: "manual gate runs are the Artisan's job", file: "README.md" },
+  // The staging-contract claim: it promised a guarantee the guard does not
+  // implement, and the corrected sentence describes the checks that do run, so
+  // the old wording returning would restate the disproved contract.
+  { phrase: "intended tracked files enter a commit", file: "README.md" },
 ];
 
 // The inventory the corrections leave, counted per file. The table above is what
@@ -4762,7 +4766,7 @@ const RESIDUE_INVENTORY = [
   ["AGENTS.md", 3],
   [join("agents", "committer.md"), 1],
   [join("skills", "template-report", "SKILL.md"), 1],
-  ["README.md", 3],
+  ["README.md", 4],
 ];
 
 // Process commentary is residue of the same kind and is judged the same way, with
@@ -4899,10 +4903,10 @@ describe("audit residue absent", () => {
     expect(residueFindings("unrelated prose", [entry])).toEqual([]);
   });
 
-  it("holds the twenty rows the corrections leave, each under its own file", () => {
+  it("holds the twenty-one rows the corrections leave, each under its own file", () => {
     // Completeness is its own fact: the detectors above prove each row works,
     // and these assertions prove the table still carries every row.
-    expect(RESIDUE_FORBIDDEN).toHaveLength(20);
+    expect(RESIDUE_FORBIDDEN).toHaveLength(21);
     for (const [file, count] of RESIDUE_INVENTORY) {
       const rows = RESIDUE_FORBIDDEN.filter((entry) => entry.file === file);
       expect(rows, `${file} carries ${rows.length} rows, not ${count}`).toHaveLength(count);
@@ -5414,5 +5418,166 @@ describe("duplicated rules agree", () => {
     expect(
       agreementFindings(AGREEMENT_PAIRS, { [`${README_FACTS_ID}:declaring sources`]: grown })
     ).toEqual([`${README_FACTS_ID}: declaring sources names script:coverage`]);
+  });
+});
+
+// The ignore-file commit contract the preflight skill carries: one protocol
+// step stages and commits both ignore files before any exit path, staging never
+// bypasses the ignore rules, and the exit evidence records the tracked state.
+// Every detector reads its file as an argument, so each one can be proved
+// against an edited copy rather than only passing on the current tree.
+describe("preflight ignore-file commit contract", () => {
+  function skillText(name) {
+    return readRoot(join("skills", name, "SKILL.md"));
+  }
+
+  function headingRegion(content, startHeading, endHeading) {
+    const start = content.indexOf(startHeading);
+    if (start === -1) return "";
+    const end = content.indexOf(endHeading, start + startHeading.length);
+    return content.slice(start, end === -1 ? undefined : end);
+  }
+
+  // Top-level numbered steps of a section: an unindented `N. ` line opens a
+  // step, so indented sub-steps stay inside the step that owns them.
+  function numberedSteps(content, heading) {
+    return headingRegion(content, heading, "\n## ").split(/\n(?=\d+\. )/);
+  }
+
+  function missingFacts(content, facts) {
+    return facts.filter((fact) => !content.includes(fact));
+  }
+
+  // A staging flag the guard rejects at the tool layer, in either spelling a
+  // reader reaches for. The trailing lookalikes stay legal: `--ff-only` and
+  // other hyphenated options are not a bare `-f`.
+  const FORCE_STAGING = /--force|(?:^|\s)-f(?![\w-])/m;
+
+  // The step that both names the ignore files and performs the staging, so the
+  // creation steps (one file each) and the exit prose cannot satisfy it alone.
+  function stageCommitSteps(content) {
+    return numberedSteps(content, "## Protocol").filter(
+      (step) =>
+        step.includes(".gitignore") &&
+        step.includes(".ignore") &&
+        /stage/i.test(step) &&
+        /commit/i.test(step)
+    );
+  }
+
+  // The three repository states the step has to distinguish: both files
+  // tracked, a file present but untracked, and a file the ignore rules exclude.
+  const IGNORE_COMMIT_FACTS = [
+    ".gitignore",
+    ".ignore",
+    "no empty commit",
+    "untracked",
+    "conflict",
+    "PREFLIGHT KD",
+  ];
+
+  function exitEvidenceFindings(content) {
+    const exit = headingRegion(content, "## Exit", "\n## ");
+    if (!exit) return ["the preflight skill carries no Exit section"];
+    const findings = [];
+    if (!exit.includes("git ls-files --error-unmatch .gitignore .ignore")) {
+      findings.push("the exit evidence omits the ignore-tracked check");
+    }
+    if (!exit.includes("`## Verification`")) {
+      findings.push("the exit evidence names no Verification section");
+    }
+    return findings;
+  }
+
+  // The gitignore staging step of one mode: the step that tells the mode which
+  // files reach the index.
+  function gitignoreStep(skill) {
+    const heading = skill === "committer-cleanup" ? "## Commit Protocol" : "## Protocol";
+    return numberedSteps(skillText(skill), heading).find((step) => step.includes("Check gitignore")) || "";
+  }
+
+  function untrackedIgnoreFindings(skill, content = skillText(skill)) {
+    const heading = skill === "committer-cleanup" ? "## Commit Protocol" : "## Protocol";
+    const step = numberedSteps(content, heading).find((candidate) => candidate.includes("Check gitignore")) || "";
+    if (!step) return [`${skill} carries no gitignore staging step`];
+    const findings = [];
+    if (!step.includes(".gitignore")) findings.push(`${skill} staging step does not name .gitignore`);
+    if (!step.includes(".ignore")) findings.push(`${skill} staging step does not name .ignore`);
+    if (!/untracked/i.test(step)) findings.push(`${skill} staging step does not cover untracked files`);
+    return findings;
+  }
+
+  // The sentence that carries a mode's ignore-file coverage, so the two modes
+  // can be compared word for word instead of both passing on one shared line.
+  function coverageSentence(skill) {
+    return (
+      gitignoreStep(skill)
+        .split(/(?<=[.!?])\s+/)
+        .find((sentence) => sentence.includes(".ignore")) || ""
+    );
+  }
+
+  it("stages and commits both ignore files in one protocol step", () => {
+    const steps = stageCommitSteps(skillText("committer-preflight"));
+    expect(steps, "the protocol must carry exactly one stage-and-commit step").toHaveLength(1);
+    expect(missingFacts(steps[0], IGNORE_COMMIT_FACTS)).toEqual([]);
+  });
+
+  it("keeps staging flags the guard rejects out of the preflight skill", () => {
+    expect(skillText("committer-preflight")).not.toMatch(FORCE_STAGING);
+  });
+
+  it("records the ignore-tracked check in the exit evidence", () => {
+    expect(exitEvidenceFindings(skillText("committer-preflight"))).toEqual([]);
+  });
+
+  it("covers untracked ignore files in the two modes that stage for a task", () => {
+    expect(untrackedIgnoreFindings("committer-checkpoint")).toEqual([]);
+    expect(untrackedIgnoreFindings("committer-cleanup")).toEqual([]);
+  });
+
+  it("words each mode's ignore-file coverage its own way", () => {
+    const checkpoint = coverageSentence("committer-checkpoint");
+    const cleanup = coverageSentence("committer-cleanup");
+    expect(checkpoint, "checkpoint must state its own ignore-file coverage").not.toBe("");
+    expect(cleanup, "cleanup must state its own ignore-file coverage").not.toBe("");
+    expect(checkpoint, "the two modes must not share one coverage sentence").not.toBe(cleanup);
+  });
+
+  it("fails a protocol that names only one file or only describes the step", () => {
+    const oneFile = "## Protocol\n\n5. **Stage** — stage `.gitignore` and commit it.\n";
+    expect(stageCommitSteps(oneFile)).toEqual([]);
+    const describeOnly = "## Protocol\n\n5. **Handle files** — create `.gitignore` and `.ignore` if missing.\n";
+    expect(stageCommitSteps(describeOnly)).toEqual([]);
+    expect(stageCommitSteps("## Protocol\n\n1. **Prepare repository** — check `.git/`.\n")).toEqual([]);
+  });
+
+  it("fails a skill that force-stages and passes one that does not", () => {
+    expect("Stage the file with `git add -f`.\n").toMatch(FORCE_STAGING);
+    expect("Stage the file with `git add --force`.\n").toMatch(FORCE_STAGING);
+    expect("Fast-forward with `git pull --ff-only`.\n").not.toMatch(FORCE_STAGING);
+  });
+
+  it("fails an exit section that drops the tracked-state check", () => {
+    const withCheck =
+      "## Exit\n\n2. **Write PREFLIGHT KD** — record `git ls-files --error-unmatch .gitignore .ignore` under `## Verification`.\n";
+    expect(exitEvidenceFindings(withCheck)).toEqual([]);
+    const stripped = withCheck.replace("git ls-files --error-unmatch .gitignore .ignore", "");
+    expect(exitEvidenceFindings(stripped)).toEqual(["the exit evidence omits the ignore-tracked check"]);
+    expect(exitEvidenceFindings("## Protocol\n\n1. **Prepare repository** — check `.git/`.\n")).toEqual([
+      "the preflight skill carries no Exit section",
+    ]);
+  });
+
+  it("fails a mode that stages without covering the untracked ignore files", () => {
+    const covered =
+      "## Protocol\n\n5. **Check gitignore** — stage the tracked changes and the untracked `.gitignore`/`.ignore` files.\n";
+    expect(untrackedIgnoreFindings("committer-checkpoint", covered)).toEqual([]);
+    expect(untrackedIgnoreFindings("committer-checkpoint", covered.replace(/untracked/gi, ""))).toEqual([
+      "committer-checkpoint staging step does not cover untracked files",
+    ]);
+    expect(untrackedIgnoreFindings("committer-checkpoint", "## Protocol\n\n1. **Survey repo** — read the log.\n")).toEqual([
+      "committer-checkpoint carries no gitignore staging step",
+    ]);
   });
 });
