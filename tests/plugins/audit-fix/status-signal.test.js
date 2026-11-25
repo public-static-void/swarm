@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 // Standing suite for the always-on load-signal and the writability probe:
 // every gate leaves a status file on every start (even with logging off),
@@ -161,4 +164,27 @@ describe("gate load-signal and writability probe", () => {
       });
     });
   }
+});
+
+// Single-writer posture for the operator status file: the default path under
+// plugins/logs/ belongs to the long-lived host process, so a test-process
+// import with no server started and the log-dir seam unset must leave that
+// file byte-identical instead of stamping it with this process's signal.
+describe("operator status single-writer", () => {
+  const protocolGate = GATES.find((g) => g.gate === "protocol-gate");
+  const operatorStatus = join(ROOT, "plugins", "logs", "protocol-gate.status");
+
+  it("writes nothing to the operator path on import alone", async () => {
+    delete process.env[protocolGate.logDirEnv];
+    delete process.env[protocolGate.debugEnv];
+    process.env[protocolGate.debugFileEnv] = join(makeTemp(), ".debug-missing");
+
+    const before = existsSync(operatorStatus) ? readFileSync(operatorStatus, "utf8") : null;
+
+    vi.resetModules();
+    await import(protocolGate.modulePath);
+
+    const after = existsSync(operatorStatus) ? readFileSync(operatorStatus, "utf8") : null;
+    expect(after).toBe(before);
+  });
 });

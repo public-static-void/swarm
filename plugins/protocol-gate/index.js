@@ -20,14 +20,16 @@
 // Writes to plugins/logs/protocol-gate.log; set PROTOCOL_GATE_LOG_DIR to
 // override the directory — the seam the test suite uses to isolate writes.
 // Set PROTOCOL_GATE_DEBUG_FILE to redirect the sentinel path in tests.
-// Always-on load-signal: every load overwrites the tiny status file
-// <resolved-log-dir>/protocol-gate.status (default
-// plugins/logs/protocol-gate.status) with { gate, ts, seq, pid, enabled,
-// via, sentinelPath, logFile, logWritable } — readable even when logging is
-// so "loaded, logging off" is distinguishable from "not loaded". When
-// enabled, a timestamped pid-attributed `gate loaded` line is appended to
-// the log. Write/mkdir failures are counted via getDroppedLogCount() and
-// surfaced in the enablement state — never silently dropped, never stderr.
+// Load-signal: emitted from the governed server start only — never at module
+// import — so <resolved-log-dir>/protocol-gate.status (default
+// plugins/logs/protocol-gate.status) is written by the long-lived host
+// process alone and a test-process import leaves it untouched. The payload is
+// { gate, ts, seq, pid, enabled, via, sentinelPath, logFile, logWritable } —
+// readable even when logging is off, so "loaded, logging off" is
+// distinguishable from "not loaded". When enabled, a timestamped
+// pid-attributed `gate loaded` line is appended to the log. Write/mkdir
+// failures are counted via getDroppedLogCount() and surfaced in the
+// enablement state — never silently dropped, never stderr.
 import { execFileSync } from "child_process";
 import { createHash } from "crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "fs";
@@ -1043,15 +1045,20 @@ function getStatusFile(state) {
   return join(dirname(state.logFile), "protocol-gate.status");
 }
 
-// Always-on load-signal: overwrites the tiny status file on every load —
-// even with logging off — so "loaded, logging off" reads differently from
-// "not loaded". When logging is on, a timestamped pid-attributed loaded
-// line is appended to the gate log, one per process start, so incident
+// Load-signal: overwrites the tiny status file — even with logging off — so
+// "loaded, logging off" reads differently from "not loaded". Only the
+// governed call sites reach this (the server start, plus explicit re-emits);
+// there is no import-time call, so the operator path stays host-written.
+// When logging is on, a timestamped pid-attributed loaded
+// line is appended to the gate log, one per start, so incident
 // windows stay attributable. Write failures bump the dropped counter and
 // surface on the next state read; nothing here touches stderr.
 function emitLoadSignal(state) {
   const statusFile = getStatusFile(state);
   _loadSignalSeq++;
+  // Per-process load-signal counter: with the operator path host-written
+  // only, seq counts this host's load signals — two emits in the same
+  // millisecond stay distinguishable for incident attribution.
   const payload = {
     gate: "protocol-gate",
     ts: new Date().toISOString(),
@@ -1078,13 +1085,6 @@ function emitLoadSignal(state) {
     }
   }
 }
-
-// Startup load-signal: unconditional — a present status file proves the
-// gate loaded in this host process, and the loaded line in the log (when
-// enabled) pins the incident window. The sentinel file above is the
-// reliable switch when client-launch env vars cannot reach an
-// already-running background service.
-emitLoadSignal(getEnablementState());
 
 // Log-collapse budget (first-N-plus-count): repetitive per-call debug lines
 // log the first LOG_COLLAPSE_N verbatim; the (N+1)th call logs one summary
@@ -4129,9 +4129,9 @@ function checkPhaseStateConsistency(sessionID, currentPhase, sessionPhaseMap, sa
 }
 
 async function protocolGateServer(input, options) {
-    // Re-emit the load-signal per server instance: the module-level emit ran
-    // with import-time env, while test seams (and host restarts) bind later.
-    // Overwrites the same status file with freshly resolved paths.
+    // Governed load-signal: the status file's single writer. Test seams (and
+    // host restarts) bind after module load, so the emit resolves env here
+    // and overwrites the same status file with freshly resolved paths.
     emitLoadSignal(getEnablementState());
     // Git-repo bootstrap guard — runs before any lifecycle state is touched so
     // the lifecycle's first git-dependent operation (PREFLIGHT branch
