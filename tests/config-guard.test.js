@@ -2728,6 +2728,55 @@ describe("retired prompt-level resume field", () => {
   });
 });
 
+// The self-session resume-handle guard. A handle equal to the dispatching
+// SESSION ID is the lifecycle session standing where a resume handle belongs,
+// and the equality compare plus refusal is the only in-tree defense — a later
+// edit that neutralizes the compare or drops the refusal would leave nothing
+// here that tells a live handle apart from a dead one. The behavioral suite
+// exercises the refusal end to end; this source-shape pin keeps the mechanism
+// itself from disappearing behind a reworded path that still passes those
+// tests by another route.
+describe("self-session resume-handle guard", () => {
+  const gateSource = readRoot(join("plugins", "delegation-gate", "index.js"));
+
+  // The facts the guard is built from: the handle read off the subagent call,
+  // the dispatching session it is compared against, the compare itself, and
+  // the refusal that stops the dispatch before rendering.
+  const GUARD_FACTS = [
+    "const resumeHandle = output.args?.sessionID;",
+    "const dispatchSessionId = fields.session_id || sessionID;",
+    "resumeHandle === dispatchSessionId",
+    "throw new DelegationGateError(ERRORS.INVALID_TASK_ID.code",
+  ];
+
+  function missingGuardFacts(source) {
+    return GUARD_FACTS.filter((fact) => !source.includes(fact));
+  }
+
+  it("carries the self-session refusal in the gate source", () => {
+    expect(missingGuardFacts(gateSource), "the gate must refuse a handle equal to its dispatching session").toEqual(
+      []
+    );
+  });
+
+  it("reds the pin on each mutation that removes the guard", () => {
+    // One mutation per fact: dropping the handle read, dropping the
+    // dispatching-session read, neutralizing the compare, and dropping the
+    // refusal each leave a dispatch that would forward its own session as a
+    // resume handle without a word.
+    const mutations = [
+      gateSource.replace("const resumeHandle = output.args?.sessionID;", ""),
+      gateSource.replace("const dispatchSessionId = fields.session_id || sessionID;", ""),
+      gateSource.replace("resumeHandle === dispatchSessionId", "resumeHandle !== dispatchSessionId"),
+      gateSource.replace("throw new DelegationGateError(ERRORS.INVALID_TASK_ID.code", "// refusal removed"),
+    ];
+    for (const mutated of mutations) {
+      expect(mutated, "each mutation must alter the source").not.toBe(gateSource);
+      expect(missingGuardFacts(mutated), "the pin must redden when the guard is removed").not.toEqual([]);
+    }
+  });
+});
+
 describe("inspector rebuild parity and overseer disk-check scope", () => {
   it("carries rebuild-class shell grants for the verifier role", () => {
     const patterns = new Map(bashEntries(readAgent("inspector.md")).map((e) => [e.pattern, e.mode]));
