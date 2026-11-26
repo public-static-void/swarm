@@ -36,7 +36,7 @@ export const PHASE_INSTRUCTIONS = {
   EXTRACT: "Dispatch the Scribe agent.",
   EVOLVE: "Dispatch the Habit Builder agent.",
   CLEANUP: "Dispatch the Committer agent.",
-  REPORT: "Write the report KD as a status delivery: the lifecycle result — phase reached, milestones total / checked off / failed, session, generation; the agent outcomes — phase, agent, succeeded or failed, artifact KD path; and the references — the newest composed, review, process and intent KD paths. Point at those artifacts and restate none of them: no narrative of the work, no per-requirement roll-up."
+  REPORT: "Write the report KD as a status delivery: the lifecycle result — phase reached, milestones total / checked off / failed, session, generation; the agent outcomes — phase, agent, succeeded or failed, artifact KD path; and the references — the newest composed, review, process and intent KD paths. Build the list from the lifecycle's KDs on disk: every entry must resolve on disk when the report is written — existence-check each path before the write completes. A slot enters the list when the lifecycle produced its artifact on disk; a slot whose artifact is absent from disk stays out of the list rather than being filled from the template's phase sequence. A lifecycle with no exploration KD names none. Point at those artifacts and restate none of them: no narrative of the work, no per-requirement roll-up."
 };
 
 // The short-term note family is phase-agnostic on purpose. The short-term store

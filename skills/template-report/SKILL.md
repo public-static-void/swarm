@@ -39,6 +39,13 @@ results and the KDs on disk — while the artifacts keep their own detail. -->
 
 ## References
 
+Build the list from the lifecycle's KDs on disk: every entry must resolve on
+disk when the report is written — existence-check each path before the write
+completes. A slot enters the list when the lifecycle produced its artifact on
+disk; a slot whose artifact is absent from disk stays out of the list rather
+than being filled from the template's phase sequence. A lifecycle with no
+exploration KD names none.
+
 - Composed: `knowledge/{{composed-kd-file}}`
 - Review: `knowledge/{{review-kd-file}}`
 - Process: `knowledge/{{process-kd-file}}`

@@ -4613,6 +4613,20 @@ describe("compound-command layering", () => {
 const REPORT_TEMPLATE = join("skills", "template-report", "SKILL.md");
 const REPORT_STATUS_SECTIONS = ["## Lifecycle Result", "## Agent Outcomes", "## References"];
 
+// The rule the two sources that assemble a report must both state: the list
+// is built from the KDs the lifecycle put on disk, every entry is checked to
+// resolve there before the write completes, and a slot with no artifact
+// behind it is omitted rather than filled from the template's phase
+// sequence. Measured in the template's References section and in the phase
+// instruction — the Overseer bullet is neither, so the clause is not
+// demanded of it.
+const REPORT_REFERENCE_RULE = [
+  { id: "the list built from the lifecycle's KDs on disk", pattern: /lifecycle's KDs on disk/ },
+  { id: "the resolution check for every entry", pattern: /resolve on\s+disk/ },
+  { id: "the existence check before the write completes", pattern: /existence[- ]check/ },
+  { id: "the unproduced slot kept out of the list", pattern: /stays out of the list/ },
+];
+
 // Facts a section owns. A heading that survives with its fact deleted is the
 // narrowing this list detects: the section would still render, and the report
 // would say nothing.
@@ -4633,6 +4647,7 @@ const REPORT_TEMPLATE_FACTS = [
   { id: "the review KD pointer", section: "## References", pattern: /review/i },
   { id: "the process KD pointer", section: "## References", pattern: /process/i },
   { id: "the intent KD pointer", section: "## References", pattern: /intent/i },
+  ...REPORT_REFERENCE_RULE.map((fact) => ({ ...fact, section: "## References" })),
 ];
 
 // Text that asks for a synthesis rather than a status. Matched as a normalized
@@ -4693,6 +4708,14 @@ function reportInstructionFindings(text, site) {
     (token) => `${site} omits ${token}`
   );
   return [...missing, ...reportSynthesisFindings(text, site)];
+}
+
+// The reference rule measured against one instructing source on its own, so a
+// clause the Overseer bullet was never pinned to is not dragged in with it.
+function reportReferenceFindings(text, site) {
+  return REPORT_REFERENCE_RULE.filter((fact) => !fact.pattern.test(text)).map(
+    (fact) => `${site} omits ${fact.id}`
+  );
 }
 
 // The Overseer's phase-12 bullet, sliced from the body so a sentence elsewhere
@@ -4772,6 +4795,26 @@ describe("report status delivery", () => {
     // written into the template while both instructions still ask for prose is
     // the drift this separation detects.
     expect(reportInstructionFindings(REPORT_STATUS_SECTIONS.join("\n"), "bare headings")).not.toEqual([]);
+  });
+
+  it("states the reference rule in the phase instruction", () => {
+    expect(reportReferenceFindings(protocolPhases.PHASE_INSTRUCTIONS.REPORT, "the REPORT phase instruction")).toEqual(
+      []
+    );
+  });
+
+  it("fails when a source drops the reference rule", () => {
+    const dropRuleLead = (text) => text.replace(/Build the list from the lifecycle's KDs on disk/, "");
+    const hollowTemplate = dropRuleLead(template);
+    expect(hollowTemplate).not.toEqual(template);
+    expect(reportTemplateFindings(hollowTemplate)).toContain(
+      "report template ## References omits the list built from the lifecycle's KDs on disk"
+    );
+    const hollowInstruction = dropRuleLead(protocolPhases.PHASE_INSTRUCTIONS.REPORT);
+    expect(hollowInstruction).not.toEqual(protocolPhases.PHASE_INSTRUCTIONS.REPORT);
+    expect(reportReferenceFindings(hollowInstruction, "the REPORT phase instruction")).toContain(
+      "the REPORT phase instruction omits the list built from the lifecycle's KDs on disk"
+    );
   });
 });
 
