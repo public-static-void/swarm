@@ -4867,6 +4867,87 @@ describe("report status delivery", () => {
   });
 });
 
+// The prefix rule's home is the ground rules, so a definition's Context Marker
+// section carries that role's marker value and nothing else. The imperative
+// restated in each definition teaches the same rule twice, and a value that
+// drifts out of its section, repeats in the file, or vanishes breaks the
+// one-value contract the marker exists to keep.
+const CONTEXT_MARKER_HEADING = "\n## Context Marker";
+const CONTEXT_MARKER_IMPERATIVE = "Start every response with";
+
+function contextMarkerSection(content) {
+  const start = content.indexOf(CONTEXT_MARKER_HEADING);
+  if (start === -1) return null;
+  const rest = content.slice(start + CONTEXT_MARKER_HEADING.length);
+  const end = rest.indexOf("\n## ");
+  return end === -1 ? rest : rest.slice(0, end);
+}
+
+function contextMarkerGlyph(section) {
+  const match = section.match(/\p{Extended_Pictographic}/u);
+  return match === null ? null : match[0];
+}
+
+function contextMarkerFindings(name, content = readAgent(name)) {
+  const section = contextMarkerSection(content);
+  if (section === null) return [`${name}: carries no Context Marker section`];
+  const findings = [];
+  if (section.includes(CONTEXT_MARKER_IMPERATIVE)) {
+    findings.push(`${name}: Context Marker section restates the prefix imperative`);
+  }
+  const glyph = contextMarkerGlyph(section);
+  if (glyph === null) {
+    findings.push(`${name}: Context Marker section carries no marker value`);
+    return findings;
+  }
+  const sectionGlyphs = [...section.matchAll(/\p{Extended_Pictographic}/gu)];
+  if (sectionGlyphs.length !== 1) {
+    findings.push(
+      `${name}: Context Marker section carries ${sectionGlyphs.length} marker values, not one`
+    );
+    return findings;
+  }
+  const occurrences = content.split(glyph).length - 1;
+  if (occurrences !== 1) {
+    findings.push(`${name}: marker ${glyph} appears ${occurrences} times in the file, not once`);
+  }
+  return findings;
+}
+
+describe("context marker value only", () => {
+  it("keeps the prefix imperative out of every agent definition", () => {
+    const findings = agentFiles().flatMap((name) => contextMarkerFindings(name));
+    expect(findings).toEqual([]);
+  });
+
+  it("reds a restated imperative, a repeated value and a vanished value", () => {
+    // Mutation cases against a value-only reconstruction of one definition:
+    // the corrected shape passes, and each break of it reds through the same
+    // detector rather than a detector the corrected tree never runs.
+    const name = agentFiles()[0];
+    const content = readAgent(name);
+    const section = contextMarkerSection(content);
+    expect(section, "every definition keeps a Context Marker section").not.toBeNull();
+    const glyph = contextMarkerGlyph(section);
+    expect(glyph, "the section carries its marker value").toBeTruthy();
+    const head = content.slice(0, content.indexOf(CONTEXT_MARKER_HEADING));
+    const corrected = `${head}${CONTEXT_MARKER_HEADING}\n\n${glyph}\n`;
+    expect(contextMarkerFindings(name, corrected), "the value-only shape passes").toEqual([]);
+
+    const restated = corrected.replace(
+      `${glyph}\n`,
+      `${CONTEXT_MARKER_IMPERATIVE} ${glyph}.\n`
+    );
+    expect(contextMarkerFindings(name, restated)).not.toEqual([]);
+
+    const repeated = `${head}${glyph}\n${CONTEXT_MARKER_HEADING}\n\n${glyph}\n`;
+    expect(contextMarkerFindings(name, repeated)).not.toEqual([]);
+
+    const vanished = `${head}${CONTEXT_MARKER_HEADING}\n\n`;
+    expect(contextMarkerFindings(name, vanished)).not.toEqual([]);
+  });
+});
+
 // Residue the audit's corrections replaced. Each entry names one phrase the
 // old text carried and the file that carried it; a correction replaces the
 // phrase, so a surviving copy is the regression this table detects. Scoping is
@@ -4923,6 +5004,13 @@ const RESIDUE_FORBIDDEN = [
   // implement, and the corrected sentence describes the checks that do run, so
   // the old wording returning would restate the disproved contract.
   { phrase: "intended tracked files enter a commit", file: "README.md" },
+  // The Context Marker restatements: each definition repeated the ground
+  // rules' prefix imperative beside its marker value. The value stays in the
+  // definition, so a returning imperative in any definition is the duplicate
+  // rule landing again.
+  ...["analyzer", "artisan", "committer", "explorer", "habit-builder", "inspector", "overseer", "pathfinder", "scribe", "spec-weaver"].map(
+    (name) => ({ phrase: "Start every response with", file: join("agents", `${name}.md`) })
+  ),
 ];
 
 // The inventory the corrections leave, counted per file. The table above is what
@@ -4933,11 +5021,19 @@ const RESIDUE_INVENTORY = [
   [join("plugins", "protocol-gate", "index.js"), 4],
   [join("plugins", "delegation-gate", "index.js"), 1],
   [join("plugins", "protocol-gate", "phases.js"), 2],
-  [join("agents", "overseer.md"), 5],
+  [join("agents", "overseer.md"), 6],
   ["AGENTS.md", 3],
-  [join("agents", "committer.md"), 1],
+  [join("agents", "committer.md"), 2],
   [join("skills", "template-report", "SKILL.md"), 1],
   ["README.md", 4],
+  [join("agents", "analyzer.md"), 1],
+  [join("agents", "artisan.md"), 1],
+  [join("agents", "explorer.md"), 1],
+  [join("agents", "habit-builder.md"), 1],
+  [join("agents", "inspector.md"), 1],
+  [join("agents", "pathfinder.md"), 1],
+  [join("agents", "scribe.md"), 1],
+  [join("agents", "spec-weaver.md"), 1],
 ];
 
 // Process commentary is residue of the same kind and is judged the same way, with
@@ -5074,10 +5170,10 @@ describe("audit residue absent", () => {
     expect(residueFindings("unrelated prose", [entry])).toEqual([]);
   });
 
-  it("holds the twenty-one rows the corrections leave, each under its own file", () => {
+  it("holds the thirty-one rows the corrections leave, each under its own file", () => {
     // Completeness is its own fact: the detectors above prove each row works,
     // and these assertions prove the table still carries every row.
-    expect(RESIDUE_FORBIDDEN).toHaveLength(21);
+    expect(RESIDUE_FORBIDDEN).toHaveLength(31);
     for (const [file, count] of RESIDUE_INVENTORY) {
       const rows = RESIDUE_FORBIDDEN.filter((entry) => entry.file === file);
       expect(rows, `${file} carries ${rows.length} rows, not ${count}`).toHaveLength(count);
