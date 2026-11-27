@@ -4590,10 +4590,14 @@ const COMPOUND_FACTS = [
 const COMPOUND_LADDER = ["idiomatic target family", "role's runners", "where held"];
 
 // The prohibition the ground rules cannot carry: a role's own definition is
-// where its restrictions read as that role's.
+// where its restrictions read as that role's. The doctrine itself lives on the
+// always-injected layer, so the role's fact is the refusal sentence as written
+// — the route this role will not take, not the wall the ground rules describe.
 const OVERSEER_BYPASS_FACTS = [
-  { id: "the subagent route it refuses", pattern: /subagent/i },
-  { id: "the by-design wall it protects", pattern: /bypass(?:es)? a by-design wall/i },
+  {
+    id: "the subagent route it refuses",
+    pattern: /routing that read or write through a subagent spends a grant that is not yours/,
+  },
 ];
 
 function compoundRuleFindings(groundRules, overseerBody = bodyRegion(readAgent("overseer.md"))) {
@@ -4647,7 +4651,10 @@ describe("compound-command layering", () => {
 
   it("fails when the role definition drops the prohibition", () => {
     const body = bodyRegion(readAgent("overseer.md"));
-    const stripped = body.replace(/bypass(?:es)? a by-design wall/gi, (match) => match.replace(/bypass/gi, "pass"));
+    const stripped = body.replace(
+      /routing that read or write through a subagent spends a grant that is not yours to reach past your scope/,
+      "routing that read or write through any other route"
+    );
     expect(stripped).not.toEqual(body);
     expect(compoundRuleFindings(readRoot("AGENTS.md"), stripped)).not.toEqual([]);
   });
@@ -5011,6 +5018,13 @@ const RESIDUE_FORBIDDEN = [
   ...["analyzer", "artisan", "committer", "explorer", "habit-builder", "inspector", "overseer", "pathfinder", "scribe", "spec-weaver"].map(
     (name) => ({ phrase: "Start every response with", file: join("agents", `${name}.md`) })
   ),
+  // The restatements this audit retired: the compound-command doctrine now
+  // lives only on the always-injected layer, and the checkpoint dispatch's
+  // gate-renders step now lives only in the Dispatching Committer section, so
+  // either wording returning to its old home is the duplicate rule landing
+  // again.
+  { phrase: "bypasses a by-design wall", file: join("agents", "overseer.md") },
+  { phrase: "The gate renders the dispatch prompt from the checkpoint template", file: join("agents", "artisan.md") },
 ];
 
 // The inventory the corrections leave, counted per file. The table above is what
@@ -5021,13 +5035,13 @@ const RESIDUE_INVENTORY = [
   [join("plugins", "protocol-gate", "index.js"), 4],
   [join("plugins", "delegation-gate", "index.js"), 1],
   [join("plugins", "protocol-gate", "phases.js"), 2],
-  [join("agents", "overseer.md"), 6],
+  [join("agents", "overseer.md"), 7],
   ["AGENTS.md", 3],
   [join("agents", "committer.md"), 2],
   [join("skills", "template-report", "SKILL.md"), 1],
   ["README.md", 4],
   [join("agents", "analyzer.md"), 1],
-  [join("agents", "artisan.md"), 1],
+  [join("agents", "artisan.md"), 2],
   [join("agents", "explorer.md"), 1],
   [join("agents", "habit-builder.md"), 1],
   [join("agents", "inspector.md"), 1],
@@ -5170,10 +5184,10 @@ describe("audit residue absent", () => {
     expect(residueFindings("unrelated prose", [entry])).toEqual([]);
   });
 
-  it("holds the thirty-one rows the corrections leave, each under its own file", () => {
+  it("holds the thirty-three rows the corrections leave, each under its own file", () => {
     // Completeness is its own fact: the detectors above prove each row works,
     // and these assertions prove the table still carries every row.
-    expect(RESIDUE_FORBIDDEN).toHaveLength(31);
+    expect(RESIDUE_FORBIDDEN).toHaveLength(33);
     for (const [file, count] of RESIDUE_INVENTORY) {
       const rows = RESIDUE_FORBIDDEN.filter((entry) => entry.file === file);
       expect(rows, `${file} carries ${rows.length} rows, not ${count}`).toHaveLength(count);
