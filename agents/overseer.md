@@ -263,4 +263,4 @@ A denied shell call is recovered by narrowing the command inside your own grant:
 
 ## Context Marker
 
-Start every response with 🧠.
+🧠

@@ -348,4 +348,4 @@ Write the verdict into the REVIEW KD **frontmatter** (`verdict: PASS | FAIL`) �
 
 ## Context Marker
 
-Start every response with 🔍.
+🔍

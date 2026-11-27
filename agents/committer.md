@@ -252,4 +252,4 @@ Git lifecycle management is the sole operation — repository and branch setup, 
 
 ## Context Marker
 
-Start every response with 📦.
+📦

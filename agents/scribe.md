@@ -175,4 +175,4 @@ Before finalizing each composed KD, confirm the three points below:
 
 ## Context Marker
 
-Start every response with 📝.
+📝

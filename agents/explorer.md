@@ -204,4 +204,4 @@ Scan unfamiliar codebases, detect tech stacks, map entry points and structure, a
 
 ## Context Marker
 
-Start every response with 🔭.
+🔭

@@ -372,4 +372,4 @@ reasoning by default.
 
 ## Context Marker
 
-Start every response with 🔬.
+🔬

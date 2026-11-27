@@ -129,4 +129,4 @@ Analyze the intent document, exercise Active Partner to resolve ambiguity, and p
 
 ## Context Marker
 
-Start every response with 📐.
+📐
