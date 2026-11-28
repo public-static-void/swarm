@@ -5025,6 +5025,10 @@ const RESIDUE_FORBIDDEN = [
   // again.
   { phrase: "bypasses a by-design wall", file: join("agents", "overseer.md") },
   { phrase: "The gate renders the dispatch prompt from the checkpoint template", file: join("agents", "artisan.md") },
+  // The Explorer's second description sentence: the frontmatter description
+  // carries the mapping purpose in its leading clause, so the overlapping
+  // restatement at the end of the sentence is the duplicate landing again.
+  { phrase: "Perform analysis to create comprehensive project maps", file: join("agents", "explorer.md") },
 ];
 
 // The inventory the corrections leave, counted per file. The table above is what
@@ -5042,7 +5046,7 @@ const RESIDUE_INVENTORY = [
   ["README.md", 4],
   [join("agents", "analyzer.md"), 1],
   [join("agents", "artisan.md"), 2],
-  [join("agents", "explorer.md"), 1],
+  [join("agents", "explorer.md"), 2],
   [join("agents", "habit-builder.md"), 1],
   [join("agents", "inspector.md"), 1],
   [join("agents", "pathfinder.md"), 1],
@@ -5184,10 +5188,10 @@ describe("audit residue absent", () => {
     expect(residueFindings("unrelated prose", [entry])).toEqual([]);
   });
 
-  it("holds the thirty-three rows the corrections leave, each under its own file", () => {
+  it("holds the thirty-four rows the corrections leave, each under its own file", () => {
     // Completeness is its own fact: the detectors above prove each row works,
     // and these assertions prove the table still carries every row.
-    expect(RESIDUE_FORBIDDEN).toHaveLength(33);
+    expect(RESIDUE_FORBIDDEN).toHaveLength(34);
     for (const [file, count] of RESIDUE_INVENTORY) {
       const rows = RESIDUE_FORBIDDEN.filter((entry) => entry.file === file);
       expect(rows, `${file} carries ${rows.length} rows, not ${count}`).toHaveLength(count);
@@ -5860,5 +5864,174 @@ describe("preflight ignore-file commit contract", () => {
     expect(untrackedIgnoreFindings("committer-checkpoint", "## Protocol\n\n1. **Survey repo** — read the log.\n")).toEqual([
       "committer-checkpoint carries no gitignore staging step",
     ]);
+  });
+});
+
+// Each doctrine sentence has one authoritative home in the ground rules, so the
+// same wording landing in a definition or a skill teaches the rule twice on a
+// layer that can drift from the original. The tokens are the wording the ground
+// rules own; AGENTS.md is the home, so its copy is exempt from the sweep.
+const RULE_HOME_DOCTRINE_TOKENS = [
+  "Compound Commands",
+  "by-design wall",
+  "curator-managed",
+  "Start every response with",
+];
+
+function ruleHomeEntries() {
+  const skills = readdirSync(join(ROOT, "skills"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => `skills/${entry.name}/SKILL.md`)
+    .filter((relative) => existsSync(join(ROOT, relative)));
+  return [
+    ["AGENTS.md", readRoot("AGENTS.md")],
+    ...agentFiles().map((name) => [`agents/${name}`, readAgent(name)]),
+    ...skills.map((relative) => [relative, readRoot(relative)]),
+  ];
+}
+
+function ruleHomeFindings(entries) {
+  const findings = [];
+  for (const [label, content] of entries) {
+    if (label === "AGENTS.md") continue;
+    for (const token of RULE_HOME_DOCTRINE_TOKENS) {
+      if (content.includes(token)) findings.push(`${label} restates the ground rules' "${token}"`);
+    }
+  }
+  return findings;
+}
+
+describe("rule home exclusions", () => {
+  it("keeps the doctrine wording out of every definition and skill body", () => {
+    expect(ruleHomeFindings(ruleHomeEntries())).toEqual([]);
+  });
+
+  it("reds each doctrine token reintroduced below the ground rules", () => {
+    for (const token of RULE_HOME_DOCTRINE_TOKENS) {
+      expect(ruleHomeFindings([["agents/analyzer.md", `a rule that re-teaches: ${token}`]])).toEqual([
+        `agents/analyzer.md restates the ground rules' "${token}"`,
+      ]);
+      expect(ruleHomeFindings([["skills/kd-system/SKILL.md", `guidance that re-teaches: ${token}`]])).toEqual([
+        `skills/kd-system/SKILL.md restates the ground rules' "${token}"`,
+      ]);
+    }
+    expect(ruleHomeFindings(ruleHomeEntries())).toEqual([]);
+  });
+
+  it("leaves the ground rules' own copy exempt as the doctrine's home", () => {
+    // The home layer carries the doctrine (or the exemption would be vacuous),
+    // and the sweep reports nothing for it because the label never enters below.
+    const ground = readRoot("AGENTS.md");
+    expect(ground).toContain("Compound Commands");
+    expect(ruleHomeFindings([["AGENTS.md", ground]])).toEqual([]);
+  });
+});
+
+// The shared principle bodies are agent-layer rules tailoring the shared
+// principles to each role's work, so two definitions carrying the same body is
+// copy-paste the layer rule exists to prevent. Presence per agent is not
+// required — only that a body appearing under one name is that role's own text.
+const SHARED_PRINCIPLE_NAMES = ["Active Partner", "User Purpose Check", "Escalate when stuck"];
+
+function principleBody(content, name) {
+  const match = content.match(new RegExp(`^- \\*\\*${name}\\*\\*: *(.*)$`, "m"));
+  if (match === null) return null;
+  return match[1].replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+function principleDistinctnessFindings(entries = agentFiles().map((name) => [name, readAgent(name)])) {
+  const findings = [];
+  for (const name of SHARED_PRINCIPLE_NAMES) {
+    const holdersByBody = new Map();
+    for (const [label, content] of entries) {
+      const body = principleBody(content, name);
+      if (body === null || body === "") continue;
+      const holders = holdersByBody.get(body) ?? [];
+      holders.push(label);
+      holdersByBody.set(body, holders);
+    }
+    for (const holders of holdersByBody.values()) {
+      if (holders.length > 1) {
+        findings.push(`the "${name}" principle body is identical in ${holders.join(" and ")}`);
+      }
+    }
+  }
+  return findings;
+}
+
+describe("principle bodies role-tailored", () => {
+  it("keeps each shared principle body distinct across the definitions", () => {
+    expect(principleDistinctnessFindings()).toEqual([]);
+  });
+
+  it("reds a principle body copied from one definition into another", () => {
+    const donor = principleBody(readAgent("analyzer.md"), "Active Partner");
+    expect(donor, "the donor definition must carry the principle").toBeTruthy();
+    const source = readAgent("artisan.md");
+    const copied = source.replace(/^- \*\*Active Partner\*\*: .*$/m, () => `- **Active Partner**: ${donor}`);
+    expect(copied, "the recipient must carry its own principle body").not.toBe(source);
+    expect(
+      principleDistinctnessFindings([
+        ["analyzer.md", readAgent("analyzer.md")],
+        ["artisan.md", copied],
+      ])
+    ).toEqual(['the "Active Partner" principle body is identical in analyzer.md and artisan.md']);
+  });
+
+  it("stays silent on a definition that carries no shared principle", () => {
+    // Presence per agent is not the contract, so a file without the section
+    // contributes no body and no finding.
+    expect(principleBody(readAgent("overseer.md"), "Active Partner")).toBeNull();
+    expect(
+      principleDistinctnessFindings([
+        ["analyzer.md", readAgent("analyzer.md")],
+        ["overseer.md", readAgent("overseer.md")],
+      ])
+    ).toEqual([]);
+  });
+});
+
+// The frontmatter description overlaps itself: the leading clause already maps
+// the codebase, and the trailing sentences repeat that purpose two more ways.
+// Consolidation keeps the purpose stated once, so both surviving together is the
+// pre-correction state and neither surviving is the sentence dropped instead of
+// consolidated.
+const EXPLORER_OVERLAPPING_DESCRIPTIONS = [
+  "Provides context reports for planning",
+  "Perform analysis to create comprehensive project maps",
+];
+
+function explorerDescriptionFindings(content = readAgent("explorer.md")) {
+  const match = content.match(/^description:\s*"(.*)"\s*$/m);
+  if (match === null) return ["explorer.md carries no frontmatter description"];
+  const description = match[1];
+  const stated = EXPLORER_OVERLAPPING_DESCRIPTIONS.filter((sentence) => description.includes(sentence));
+  if (stated.length > 1) return ["explorer.md description states the planning and mapping sentences twice"];
+  if (stated.length === 0) return ["explorer.md description carries neither the planning nor the mapping sentence"];
+  if (!/\bmap/i.test(description)) return ["explorer.md description states no mapping purpose"];
+  return [];
+}
+
+describe("explorer description stated once", () => {
+  it("states the overlapping description purpose exactly once", () => {
+    expect(explorerDescriptionFindings()).toEqual([]);
+  });
+
+  it("reds both overlapping sentences surviving the consolidation", () => {
+    const both =
+      'description: "Explores codebases to map structure. Provides context reports for planning. Perform analysis to create comprehensive project maps."\n';
+    expect(explorerDescriptionFindings(both)).toEqual([
+      "explorer.md description states the planning and mapping sentences twice",
+    ]);
+  });
+
+  it("reds a description that drops the pair instead of consolidating it", () => {
+    const dropped = 'description: "Reads files."\n';
+    expect(explorerDescriptionFindings(dropped)).toEqual([
+      "explorer.md description carries neither the planning nor the mapping sentence",
+    ]);
+    const noPurpose = 'description: "Provides context reports for planning."\n';
+    expect(explorerDescriptionFindings(noPurpose)).toEqual(["explorer.md description states no mapping purpose"]);
+    expect(explorerDescriptionFindings("mode: subagent\n")).toEqual(["explorer.md carries no frontmatter description"]);
   });
 });

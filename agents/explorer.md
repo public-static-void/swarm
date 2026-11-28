@@ -1,5 +1,5 @@
 ---
-description: "Explores codebases to map structure, technologies, and key components. Provides context reports for planning. Perform analysis to create comprehensive project maps."
+description: "Explores codebases to map structure, technologies, and key components. Provides context reports for planning."
 mode: subagent
 steps: 100
 request:
