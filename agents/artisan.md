@@ -272,6 +272,15 @@ permissions:
     resource: "composer install*"
     effect: allow
   - action: shell
+    resource: "composer test*"
+    effect: allow
+  - action: shell
+    resource: "composer lint*"
+    effect: allow
+  - action: shell
+    resource: "composer fix*"
+    effect: allow
+  - action: shell
     resource: "make test*"
     effect: allow
   - action: shell
@@ -515,6 +524,21 @@ permissions:
     resource: "docker network ls"
     effect: allow
   - action: shell
+    resource: "docker pull*"
+    effect: allow
+  - action: shell
+    resource: "docker rm*"
+    effect: allow
+  - action: shell
+    resource: "docker exec*"
+    effect: allow
+  - action: shell
+    resource: "docker run*"
+    effect: allow
+  - action: shell
+    resource: "docker stop*"
+    effect: allow
+  - action: shell
     resource: "podman ps"
     effect: allow
   - action: shell
@@ -525,6 +549,21 @@ permissions:
     effect: allow
   - action: shell
     resource: "podman network ls"
+    effect: allow
+  - action: shell
+    resource: "podman pull*"
+    effect: allow
+  - action: shell
+    resource: "podman run*"
+    effect: allow
+  - action: shell
+    resource: "podman stop*"
+    effect: allow
+  - action: shell
+    resource: "podman rm*"
+    effect: allow
+  - action: shell
+    resource: "podman exec*"
     effect: allow
   - action: shell
     resource: "lsof -i :*"
