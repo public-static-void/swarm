@@ -54,7 +54,7 @@ Permissions are limited by design. Only the Overseer and the Artisan hold the `s
 
 Behavioral rules alone are not robust enough — the swarm's plugins enforce the architecture as structural constraints:
 
-- **protocol-gate** guards lifecycle phase transitions, milestone check-offs, and the git staging contract (intended tracked files enter a commit).
+- **protocol-gate** guards lifecycle phase transitions, milestone check-offs, and the staging contract — `git add` invocations that force past ignore rules or stage `knowledge/` paths are rejected at the tool layer.
 - **delegation-gate** validates every dispatch and logs the raw prompt through its debug channel — file-only, and only while the plugin's own debug switch is on. It keeps no persisted audit trail of the dispatches it validates.
 - **knowledge-gate** surfaces open issues and prior insights to the lifecycle.
 

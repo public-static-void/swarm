@@ -258,8 +258,8 @@ State each dispatch in expert-tone phrasing: name the artifact, the objective, a
 
 Ground every dispatch's tree claims in reads taken before the dispatch goes out: state no tree fact you have not read, and ask the Committer to stage no payload that gitignore excludes.
 
-A denied shell call is recovered by narrowing the command inside your own grant: routing that read or write through a subagent spends a grant that is not yours to reach past your scope, which bypasses a by-design wall and fails review whatever the call returns.
+A denied shell call is recovered by narrowing the command inside your own grant: routing that read or write through a subagent spends a grant that is not yours to reach past your scope, and fails review whatever the call returns.
 
 ## Context Marker
 
-Start every response with 🧠.
+🧠

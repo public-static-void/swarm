@@ -95,9 +95,6 @@ permissions:
     resource: "cargo fmt --all --check*"
     effect: allow
   - action: shell
-    resource: "poetry run*"
-    effect: allow
-  - action: shell
     resource: "poetry check*"
     effect: allow
   - action: shell
@@ -153,9 +150,6 @@ permissions:
     effect: allow
   - action: shell
     resource: "cargo metadata*"
-    effect: allow
-  - action: shell
-    resource: "uv run*"
     effect: allow
   - action: shell
     resource: "uv pip list*"
@@ -390,4 +384,4 @@ reasoning by default.
 
 ## Context Marker
 
-Start every response with 🔬.
+🔬

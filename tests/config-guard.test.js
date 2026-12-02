@@ -228,7 +228,7 @@ const RUST_BUILD_AGENTS = ["artisan.md"];
 const SANCTIONED_CARGO_RUN_COMMANDS = [];
 const ARTISAN_HEADLESS_COMMANDS = [
   "git rm*", "npm install --save-dev*", "npm install*", "npm update*", "npm ci*", "bun install*",
-  "poetry install*", "cargo build*", "composer install*",
+  "poetry install*", "poetry run*", "cargo build*", "composer install*",
   "make test*", "make build*", "go get*", "go install*",
   "uv run*", "uv sync*", "pip install*",
   "poetry add*", "poetry update*", "poetry lock*",
@@ -265,6 +265,49 @@ const COMMITTER_PLAN_SPEC_READ = ["knowledge/plan-*.md", "knowledge/spec-*.md"];
 // design (shell growth deserves review); a narrower grant inside a listed
 // family stays green.
 const OVERSEER_SHELL_FAMILIES = ["mkdir"];
+
+// Execution verbs that make a bare `<tool> <verb>` grant a runner. The
+// wildcard-strip equality check cannot see this shape — the stripped string is
+// not a FORBIDDEN_BARE member — so the classifier names the verbs explicitly
+// instead of relying on exact comparison.
+const RUNNER_SHAPED_VERBS = ["run", "exec", "shell", "repl", "x", "script", "python", "-m"];
+
+// Inspection subcommands: a forbidden tool invoked with one of these reads
+// state instead of running code — version/help flags, read-only subcommands,
+// and the dependency-scan probes.
+const PROBE_SUBCOMMANDS = [
+  "--version", "--help", "-V", "-h", "version",
+  "check", "clippy", "fmt", "metadata", "audit", "list", "show", "freeze",
+  "info", "search", "inspect", "ls", "describe", "verify", "toolchain", "env", "config",
+];
+
+// Per-role runner sanctions, read from the standing grant data: the scan
+// probes their owning role list, the implementation role's headless
+// toolchain, and the deliberately empty cargo-run allow set. Sanction lives
+// in data the suite already maintains, never in prose.
+function sanctionedRunnerGrant(agentFile, pattern) {
+  if (SANCTIONED_CARGO_RUN_COMMANDS.includes(pattern)) return true;
+  if (SCAN_COMMAND_AGENTS[pattern]?.includes(agentFile)) return true;
+  return agentFile === "artisan.md" && ARTISAN_HEADLESS_COMMANDS.includes(pattern);
+}
+
+// Classifies one shell grant of one agent file per the permission-entry
+// contract: strip the trailing wildcard, classify {bare-forbidden |
+// probe-of-forbidden-tool | runner-shape | other}, consult the role's runner
+// sanction, and return offenders as { file, pattern }[] (empty = pass). The
+// runner-shape verdict covers the exact two-token `<tool> <verb>` form the
+// equality check is blind to; a scoped target such as `npm run lint*`
+// classifies as other unless one of its tokens is a probe subcommand.
+function runnerShapeOffenders(agentFile, pattern) {
+  const tokens = pattern.replace(/\*+$/, "").split(/\s+/).filter(Boolean);
+  if (tokens.length === 0 || !FORBIDDEN_BARE.includes(tokens[0])) return [];
+  if (tokens.length === 1) return [{ file: agentFile, pattern }];
+  if (tokens.slice(1).some((t) => PROBE_SUBCOMMANDS.includes(t))) return [];
+  if (tokens.length === 2 && RUNNER_SHAPED_VERBS.includes(tokens[1])) {
+    return sanctionedRunnerGrant(agentFile, pattern) ? [] : [{ file: agentFile, pattern }];
+  }
+  return [];
+}
 
 // Least-scope findings for an overseer permission rule set: deny-by-default
 // present, shell allows family-closed with no bare grants, read/edit/glob
@@ -590,6 +633,42 @@ describe("agent permission allowlists", () => {
         }
       }
     }
+    expect(offenders).toEqual([]);
+  });
+
+  it("flags runner-shape grants for roles without a runner sanction", () => {
+    expect(runnerShapeOffenders("analyzer.md", "uv run*")).toEqual([
+      { file: "analyzer.md", pattern: "uv run*" },
+    ]);
+    expect(runnerShapeOffenders("analyzer.md", "poetry run*")).toEqual([
+      { file: "analyzer.md", pattern: "poetry run*" },
+    ]);
+  });
+
+  it("passes probes, scan probes, and sanctioned headless grants", () => {
+    const probePatterns = [
+      "uv --version*", "poetry check*",
+      "cargo check*", "cargo clippy*",
+    ];
+    for (const pattern of probePatterns) {
+      expect(runnerShapeOffenders("analyzer.md", pattern)).toEqual([]);
+    }
+    for (const file of ["analyzer.md", "inspector.md", "artisan.md"]) {
+      expect(runnerShapeOffenders(file, "npm run audit*")).toEqual([]);
+    }
+    const sanctionedArtisan = [
+      "uv run*", "uv sync*", "poetry run*",
+      "docker compose exec*", "npm install*",
+    ];
+    for (const pattern of sanctionedArtisan) {
+      expect(runnerShapeOffenders("artisan.md", pattern)).toEqual([]);
+    }
+  });
+
+  it("sweeps every agent definition for unsanctioned runner-shape grants", () => {
+    const offenders = files.flatMap((f) =>
+      entriesByFile.get(f).flatMap(({ pattern }) => runnerShapeOffenders(f, pattern))
+    );
     expect(offenders).toEqual([]);
   });
 
@@ -2769,6 +2848,55 @@ describe("retired prompt-level resume field", () => {
   });
 });
 
+// The self-session resume-handle guard. A handle equal to the dispatching
+// SESSION ID is the lifecycle session standing where a resume handle belongs,
+// and the equality compare plus refusal is the only in-tree defense — a later
+// edit that neutralizes the compare or drops the refusal would leave nothing
+// here that tells a live handle apart from a dead one. The behavioral suite
+// exercises the refusal end to end; this source-shape pin keeps the mechanism
+// itself from disappearing behind a reworded path that still passes those
+// tests by another route.
+describe("self-session resume-handle guard", () => {
+  const gateSource = readRoot(join("plugins", "delegation-gate", "index.js"));
+
+  // The facts the guard is built from: the handle read off the subagent call,
+  // the dispatching session it is compared against, the compare itself, and
+  // the refusal that stops the dispatch before rendering.
+  const GUARD_FACTS = [
+    "const resumeHandle = output.args?.sessionID;",
+    "const dispatchSessionId = fields.session_id || sessionID;",
+    "resumeHandle === dispatchSessionId",
+    "throw new DelegationGateError(ERRORS.INVALID_TASK_ID.code",
+  ];
+
+  function missingGuardFacts(source) {
+    return GUARD_FACTS.filter((fact) => !source.includes(fact));
+  }
+
+  it("carries the self-session refusal in the gate source", () => {
+    expect(missingGuardFacts(gateSource), "the gate must refuse a handle equal to its dispatching session").toEqual(
+      []
+    );
+  });
+
+  it("reds the pin on each mutation that removes the guard", () => {
+    // One mutation per fact: dropping the handle read, dropping the
+    // dispatching-session read, neutralizing the compare, and dropping the
+    // refusal each leave a dispatch that would forward its own session as a
+    // resume handle without a word.
+    const mutations = [
+      gateSource.replace("const resumeHandle = output.args?.sessionID;", ""),
+      gateSource.replace("const dispatchSessionId = fields.session_id || sessionID;", ""),
+      gateSource.replace("resumeHandle === dispatchSessionId", "resumeHandle !== dispatchSessionId"),
+      gateSource.replace("throw new DelegationGateError(ERRORS.INVALID_TASK_ID.code", "// refusal removed"),
+    ];
+    for (const mutated of mutations) {
+      expect(mutated, "each mutation must alter the source").not.toBe(gateSource);
+      expect(missingGuardFacts(mutated), "the pin must redden when the guard is removed").not.toEqual([]);
+    }
+  });
+});
+
 describe("inspector rebuild parity and overseer disk-check scope", () => {
   it("carries rebuild-class shell grants for the verifier role", () => {
     const patterns = new Map(bashEntries(readAgent("inspector.md")).map((e) => [e.pattern, e.mode]));
@@ -4751,10 +4879,14 @@ const COMPOUND_FACTS = [
 const COMPOUND_LADDER = ["idiomatic target family", "role's runners", "where held"];
 
 // The prohibition the ground rules cannot carry: a role's own definition is
-// where its restrictions read as that role's.
+// where its restrictions read as that role's. The doctrine itself lives on the
+// always-injected layer, so the role's fact is the refusal sentence as written
+// — the route this role will not take, not the wall the ground rules describe.
 const OVERSEER_BYPASS_FACTS = [
-  { id: "the subagent route it refuses", pattern: /subagent/i },
-  { id: "the by-design wall it protects", pattern: /bypass(?:es)? a by-design wall/i },
+  {
+    id: "the subagent route it refuses",
+    pattern: /routing that read or write through a subagent spends a grant that is not yours/,
+  },
 ];
 
 function compoundRuleFindings(groundRules, overseerBody = bodyRegion(readAgent("overseer.md"))) {
@@ -4808,7 +4940,10 @@ describe("compound-command layering", () => {
 
   it("fails when the role definition drops the prohibition", () => {
     const body = bodyRegion(readAgent("overseer.md"));
-    const stripped = body.replace(/bypass(?:es)? a by-design wall/gi, (match) => match.replace(/bypass/gi, "pass"));
+    const stripped = body.replace(
+      /routing that read or write through a subagent spends a grant that is not yours to reach past your scope/,
+      "routing that read or write through any other route"
+    );
     expect(stripped).not.toEqual(body);
     expect(compoundRuleFindings(readRoot("AGENTS.md"), stripped)).not.toEqual([]);
   });
@@ -4822,6 +4957,20 @@ describe("compound-command layering", () => {
 // template it renders into.
 const REPORT_TEMPLATE = join("skills", "template-report", "SKILL.md");
 const REPORT_STATUS_SECTIONS = ["## Lifecycle Result", "## Agent Outcomes", "## References"];
+
+// The rule the two sources that assemble a report must both state: the list
+// is built from the KDs the lifecycle put on disk, every entry is checked to
+// resolve there before the write completes, and a slot with no artifact
+// behind it is omitted rather than filled from the template's phase
+// sequence. Measured in the template's References section and in the phase
+// instruction — the Overseer bullet is neither, so the clause is not
+// demanded of it.
+const REPORT_REFERENCE_RULE = [
+  { id: "the list built from the lifecycle's KDs on disk", pattern: /lifecycle's KDs on disk/ },
+  { id: "the resolution check for every entry", pattern: /resolve on\s+disk/ },
+  { id: "the existence check before the write completes", pattern: /existence[- ]check/ },
+  { id: "the unproduced slot kept out of the list", pattern: /stays out of the list/ },
+];
 
 // Facts a section owns. A heading that survives with its fact deleted is the
 // narrowing this list detects: the section would still render, and the report
@@ -4843,6 +4992,7 @@ const REPORT_TEMPLATE_FACTS = [
   { id: "the review KD pointer", section: "## References", pattern: /review/i },
   { id: "the process KD pointer", section: "## References", pattern: /process/i },
   { id: "the intent KD pointer", section: "## References", pattern: /intent/i },
+  ...REPORT_REFERENCE_RULE.map((fact) => ({ ...fact, section: "## References" })),
 ];
 
 // Text that asks for a synthesis rather than a status. Matched as a normalized
@@ -4903,6 +5053,14 @@ function reportInstructionFindings(text, site) {
     (token) => `${site} omits ${token}`
   );
   return [...missing, ...reportSynthesisFindings(text, site)];
+}
+
+// The reference rule measured against one instructing source on its own, so a
+// clause the Overseer bullet was never pinned to is not dragged in with it.
+function reportReferenceFindings(text, site) {
+  return REPORT_REFERENCE_RULE.filter((fact) => !fact.pattern.test(text)).map(
+    (fact) => `${site} omits ${fact.id}`
+  );
 }
 
 // The Overseer's phase-12 bullet, sliced from the body so a sentence elsewhere
@@ -4983,6 +5141,107 @@ describe("report status delivery", () => {
     // the drift this separation detects.
     expect(reportInstructionFindings(REPORT_STATUS_SECTIONS.join("\n"), "bare headings")).not.toEqual([]);
   });
+
+  it("states the reference rule in the phase instruction", () => {
+    expect(reportReferenceFindings(protocolPhases.PHASE_INSTRUCTIONS.REPORT, "the REPORT phase instruction")).toEqual(
+      []
+    );
+  });
+
+  it("fails when a source drops the reference rule", () => {
+    const dropRuleLead = (text) => text.replace(/Build the list from the lifecycle's KDs on disk/, "");
+    const hollowTemplate = dropRuleLead(template);
+    expect(hollowTemplate).not.toEqual(template);
+    expect(reportTemplateFindings(hollowTemplate)).toContain(
+      "report template ## References omits the list built from the lifecycle's KDs on disk"
+    );
+    const hollowInstruction = dropRuleLead(protocolPhases.PHASE_INSTRUCTIONS.REPORT);
+    expect(hollowInstruction).not.toEqual(protocolPhases.PHASE_INSTRUCTIONS.REPORT);
+    expect(reportReferenceFindings(hollowInstruction, "the REPORT phase instruction")).toContain(
+      "the REPORT phase instruction omits the list built from the lifecycle's KDs on disk"
+    );
+  });
+});
+
+// The prefix rule's home is the ground rules, so a definition's Context Marker
+// section carries that role's marker value and nothing else. The imperative
+// restated in each definition teaches the same rule twice, and a value that
+// drifts out of its section, repeats in the file, or vanishes breaks the
+// one-value contract the marker exists to keep.
+const CONTEXT_MARKER_HEADING = "\n## Context Marker";
+const CONTEXT_MARKER_IMPERATIVE = "Start every response with";
+
+function contextMarkerSection(content) {
+  const start = content.indexOf(CONTEXT_MARKER_HEADING);
+  if (start === -1) return null;
+  const rest = content.slice(start + CONTEXT_MARKER_HEADING.length);
+  const end = rest.indexOf("\n## ");
+  return end === -1 ? rest : rest.slice(0, end);
+}
+
+function contextMarkerGlyph(section) {
+  const match = section.match(/\p{Extended_Pictographic}/u);
+  return match === null ? null : match[0];
+}
+
+function contextMarkerFindings(name, content = readAgent(name)) {
+  const section = contextMarkerSection(content);
+  if (section === null) return [`${name}: carries no Context Marker section`];
+  const findings = [];
+  if (section.includes(CONTEXT_MARKER_IMPERATIVE)) {
+    findings.push(`${name}: Context Marker section restates the prefix imperative`);
+  }
+  const glyph = contextMarkerGlyph(section);
+  if (glyph === null) {
+    findings.push(`${name}: Context Marker section carries no marker value`);
+    return findings;
+  }
+  const sectionGlyphs = [...section.matchAll(/\p{Extended_Pictographic}/gu)];
+  if (sectionGlyphs.length !== 1) {
+    findings.push(
+      `${name}: Context Marker section carries ${sectionGlyphs.length} marker values, not one`
+    );
+    return findings;
+  }
+  const occurrences = content.split(glyph).length - 1;
+  if (occurrences !== 1) {
+    findings.push(`${name}: marker ${glyph} appears ${occurrences} times in the file, not once`);
+  }
+  return findings;
+}
+
+describe("context marker value only", () => {
+  it("keeps the prefix imperative out of every agent definition", () => {
+    const findings = agentFiles().flatMap((name) => contextMarkerFindings(name));
+    expect(findings).toEqual([]);
+  });
+
+  it("reds a restated imperative, a repeated value and a vanished value", () => {
+    // Mutation cases against a value-only reconstruction of one definition:
+    // the corrected shape passes, and each break of it reds through the same
+    // detector rather than a detector the corrected tree never runs.
+    const name = agentFiles()[0];
+    const content = readAgent(name);
+    const section = contextMarkerSection(content);
+    expect(section, "every definition keeps a Context Marker section").not.toBeNull();
+    const glyph = contextMarkerGlyph(section);
+    expect(glyph, "the section carries its marker value").toBeTruthy();
+    const head = content.slice(0, content.indexOf(CONTEXT_MARKER_HEADING));
+    const corrected = `${head}${CONTEXT_MARKER_HEADING}\n\n${glyph}\n`;
+    expect(contextMarkerFindings(name, corrected), "the value-only shape passes").toEqual([]);
+
+    const restated = corrected.replace(
+      `${glyph}\n`,
+      `${CONTEXT_MARKER_IMPERATIVE} ${glyph}.\n`
+    );
+    expect(contextMarkerFindings(name, restated)).not.toEqual([]);
+
+    const repeated = `${head}${glyph}\n${CONTEXT_MARKER_HEADING}\n\n${glyph}\n`;
+    expect(contextMarkerFindings(name, repeated)).not.toEqual([]);
+
+    const vanished = `${head}${CONTEXT_MARKER_HEADING}\n\n`;
+    expect(contextMarkerFindings(name, vanished)).not.toEqual([]);
+  });
 });
 
 // Residue the audit's corrections replaced. Each entry names one phrase the
@@ -5037,6 +5296,28 @@ const RESIDUE_FORBIDDEN = [
   { phrase: "records the full dispatch text as the audit trail", file: "README.md" },
   { phrase: "audit script only", file: "README.md" },
   { phrase: "manual gate runs are the Artisan's job", file: "README.md" },
+  // The staging-contract claim: it promised a guarantee the guard does not
+  // implement, and the corrected sentence describes the checks that do run, so
+  // the old wording returning would restate the disproved contract.
+  { phrase: "intended tracked files enter a commit", file: "README.md" },
+  // The Context Marker restatements: each definition repeated the ground
+  // rules' prefix imperative beside its marker value. The value stays in the
+  // definition, so a returning imperative in any definition is the duplicate
+  // rule landing again.
+  ...["analyzer", "artisan", "committer", "explorer", "habit-builder", "inspector", "overseer", "pathfinder", "scribe", "spec-weaver"].map(
+    (name) => ({ phrase: "Start every response with", file: join("agents", `${name}.md`) })
+  ),
+  // The restatements this audit retired: the compound-command doctrine now
+  // lives only on the always-injected layer, and the checkpoint dispatch's
+  // gate-renders step now lives only in the Dispatching Committer section, so
+  // either wording returning to its old home is the duplicate rule landing
+  // again.
+  { phrase: "bypasses a by-design wall", file: join("agents", "overseer.md") },
+  { phrase: "The gate renders the dispatch prompt from the checkpoint template", file: join("agents", "artisan.md") },
+  // The Explorer's second description sentence: the frontmatter description
+  // carries the mapping purpose in its leading clause, so the overlapping
+  // restatement at the end of the sentence is the duplicate landing again.
+  { phrase: "Perform analysis to create comprehensive project maps", file: join("agents", "explorer.md") },
 ];
 
 // The inventory the corrections leave, counted per file. The table above is what
@@ -5047,11 +5328,19 @@ const RESIDUE_INVENTORY = [
   [join("plugins", "protocol-gate", "index.js"), 4],
   [join("plugins", "delegation-gate", "index.js"), 1],
   [join("plugins", "protocol-gate", "phases.js"), 2],
-  [join("agents", "overseer.md"), 5],
+  [join("agents", "overseer.md"), 7],
   ["AGENTS.md", 3],
-  [join("agents", "committer.md"), 1],
+  [join("agents", "committer.md"), 2],
   [join("skills", "template-report", "SKILL.md"), 1],
-  ["README.md", 3],
+  ["README.md", 4],
+  [join("agents", "analyzer.md"), 1],
+  [join("agents", "artisan.md"), 2],
+  [join("agents", "explorer.md"), 2],
+  [join("agents", "habit-builder.md"), 1],
+  [join("agents", "inspector.md"), 1],
+  [join("agents", "pathfinder.md"), 1],
+  [join("agents", "scribe.md"), 1],
+  [join("agents", "spec-weaver.md"), 1],
 ];
 
 // Process commentary is residue of the same kind and is judged the same way, with
@@ -5188,10 +5477,10 @@ describe("audit residue absent", () => {
     expect(residueFindings("unrelated prose", [entry])).toEqual([]);
   });
 
-  it("holds the twenty rows the corrections leave, each under its own file", () => {
+  it("holds the thirty-four rows the corrections leave, each under its own file", () => {
     // Completeness is its own fact: the detectors above prove each row works,
     // and these assertions prove the table still carries every row.
-    expect(RESIDUE_FORBIDDEN).toHaveLength(20);
+    expect(RESIDUE_FORBIDDEN).toHaveLength(34);
     for (const [file, count] of RESIDUE_INVENTORY) {
       const rows = RESIDUE_FORBIDDEN.filter((entry) => entry.file === file);
       expect(rows, `${file} carries ${rows.length} rows, not ${count}`).toHaveLength(count);
@@ -5703,6 +5992,336 @@ describe("duplicated rules agree", () => {
     expect(
       agreementFindings(AGREEMENT_PAIRS, { [`${README_FACTS_ID}:declaring sources`]: grown })
     ).toEqual([`${README_FACTS_ID}: declaring sources names script:coverage`]);
+  });
+});
+
+// The ignore-file commit contract the preflight skill carries: one protocol
+// step stages and commits both ignore files before any exit path, staging never
+// bypasses the ignore rules, and the exit evidence records the tracked state.
+// Every detector reads its file as an argument, so each one can be proved
+// against an edited copy rather than only passing on the current tree.
+describe("preflight ignore-file commit contract", () => {
+  function skillText(name) {
+    return readRoot(join("skills", name, "SKILL.md"));
+  }
+
+  function headingRegion(content, startHeading, endHeading) {
+    const start = content.indexOf(startHeading);
+    if (start === -1) return "";
+    const end = content.indexOf(endHeading, start + startHeading.length);
+    return content.slice(start, end === -1 ? undefined : end);
+  }
+
+  // Top-level numbered steps of a section: an unindented `N. ` line opens a
+  // step, so indented sub-steps stay inside the step that owns them.
+  function numberedSteps(content, heading) {
+    return headingRegion(content, heading, "\n## ").split(/\n(?=\d+\. )/);
+  }
+
+  function missingFacts(content, facts) {
+    return facts.filter((fact) => !content.includes(fact));
+  }
+
+  // A staging flag the guard rejects at the tool layer, in either spelling a
+  // reader reaches for. The trailing lookalikes stay legal: `--ff-only` and
+  // other hyphenated options are not a bare `-f`.
+  const FORCE_STAGING = /--force|(?:^|\s)-f(?![\w-])/m;
+
+  // The step that both names the ignore files and performs the staging, so the
+  // creation steps (one file each) and the exit prose cannot satisfy it alone.
+  function stageCommitSteps(content) {
+    return numberedSteps(content, "## Protocol").filter(
+      (step) =>
+        step.includes(".gitignore") &&
+        step.includes(".ignore") &&
+        /stage/i.test(step) &&
+        /commit/i.test(step)
+    );
+  }
+
+  // The three repository states the step has to distinguish: both files
+  // tracked, a file present but untracked, and a file the ignore rules exclude.
+  const IGNORE_COMMIT_FACTS = [
+    ".gitignore",
+    ".ignore",
+    "no empty commit",
+    "untracked",
+    "conflict",
+    "PREFLIGHT KD",
+  ];
+
+  function exitEvidenceFindings(content) {
+    const exit = headingRegion(content, "## Exit", "\n## ");
+    if (!exit) return ["the preflight skill carries no Exit section"];
+    const findings = [];
+    if (!exit.includes("git ls-files --error-unmatch .gitignore .ignore")) {
+      findings.push("the exit evidence omits the ignore-tracked check");
+    }
+    if (!exit.includes("`## Verification`")) {
+      findings.push("the exit evidence names no Verification section");
+    }
+    return findings;
+  }
+
+  // The gitignore staging step of one mode: the step that tells the mode which
+  // files reach the index.
+  function gitignoreStep(skill) {
+    const heading = skill === "committer-cleanup" ? "## Commit Protocol" : "## Protocol";
+    return numberedSteps(skillText(skill), heading).find((step) => step.includes("Check gitignore")) || "";
+  }
+
+  function untrackedIgnoreFindings(skill, content = skillText(skill)) {
+    const heading = skill === "committer-cleanup" ? "## Commit Protocol" : "## Protocol";
+    const step = numberedSteps(content, heading).find((candidate) => candidate.includes("Check gitignore")) || "";
+    if (!step) return [`${skill} carries no gitignore staging step`];
+    const findings = [];
+    if (!step.includes(".gitignore")) findings.push(`${skill} staging step does not name .gitignore`);
+    if (!step.includes(".ignore")) findings.push(`${skill} staging step does not name .ignore`);
+    if (!/untracked/i.test(step)) findings.push(`${skill} staging step does not cover untracked files`);
+    return findings;
+  }
+
+  // The sentence that carries a mode's ignore-file coverage, so the two modes
+  // can be compared word for word instead of both passing on one shared line.
+  function coverageSentence(skill) {
+    return (
+      gitignoreStep(skill)
+        .split(/(?<=[.!?])\s+/)
+        .find((sentence) => sentence.includes(".ignore")) || ""
+    );
+  }
+
+  it("stages and commits both ignore files in one protocol step", () => {
+    const steps = stageCommitSteps(skillText("committer-preflight"));
+    expect(steps, "the protocol must carry exactly one stage-and-commit step").toHaveLength(1);
+    expect(missingFacts(steps[0], IGNORE_COMMIT_FACTS)).toEqual([]);
+  });
+
+  it("keeps staging flags the guard rejects out of the preflight skill", () => {
+    expect(skillText("committer-preflight")).not.toMatch(FORCE_STAGING);
+  });
+
+  it("records the ignore-tracked check in the exit evidence", () => {
+    expect(exitEvidenceFindings(skillText("committer-preflight"))).toEqual([]);
+  });
+
+  it("covers untracked ignore files in the two modes that stage for a task", () => {
+    expect(untrackedIgnoreFindings("committer-checkpoint")).toEqual([]);
+    expect(untrackedIgnoreFindings("committer-cleanup")).toEqual([]);
+  });
+
+  it("words each mode's ignore-file coverage its own way", () => {
+    const checkpoint = coverageSentence("committer-checkpoint");
+    const cleanup = coverageSentence("committer-cleanup");
+    expect(checkpoint, "checkpoint must state its own ignore-file coverage").not.toBe("");
+    expect(cleanup, "cleanup must state its own ignore-file coverage").not.toBe("");
+    expect(checkpoint, "the two modes must not share one coverage sentence").not.toBe(cleanup);
+  });
+
+  it("fails a protocol that names only one file or only describes the step", () => {
+    const oneFile = "## Protocol\n\n5. **Stage** — stage `.gitignore` and commit it.\n";
+    expect(stageCommitSteps(oneFile)).toEqual([]);
+    const describeOnly = "## Protocol\n\n5. **Handle files** — create `.gitignore` and `.ignore` if missing.\n";
+    expect(stageCommitSteps(describeOnly)).toEqual([]);
+    expect(stageCommitSteps("## Protocol\n\n1. **Prepare repository** — check `.git/`.\n")).toEqual([]);
+  });
+
+  it("fails a skill that force-stages and passes one that does not", () => {
+    expect("Stage the file with `git add -f`.\n").toMatch(FORCE_STAGING);
+    expect("Stage the file with `git add --force`.\n").toMatch(FORCE_STAGING);
+    expect("Fast-forward with `git pull --ff-only`.\n").not.toMatch(FORCE_STAGING);
+  });
+
+  it("fails an exit section that drops the tracked-state check", () => {
+    const withCheck =
+      "## Exit\n\n2. **Write PREFLIGHT KD** — record `git ls-files --error-unmatch .gitignore .ignore` under `## Verification`.\n";
+    expect(exitEvidenceFindings(withCheck)).toEqual([]);
+    const stripped = withCheck.replace("git ls-files --error-unmatch .gitignore .ignore", "");
+    expect(exitEvidenceFindings(stripped)).toEqual(["the exit evidence omits the ignore-tracked check"]);
+    expect(exitEvidenceFindings("## Protocol\n\n1. **Prepare repository** — check `.git/`.\n")).toEqual([
+      "the preflight skill carries no Exit section",
+    ]);
+  });
+
+  it("fails a mode that stages without covering the untracked ignore files", () => {
+    const covered =
+      "## Protocol\n\n5. **Check gitignore** — stage the tracked changes and the untracked `.gitignore`/`.ignore` files.\n";
+    expect(untrackedIgnoreFindings("committer-checkpoint", covered)).toEqual([]);
+    expect(untrackedIgnoreFindings("committer-checkpoint", covered.replace(/untracked/gi, ""))).toEqual([
+      "committer-checkpoint staging step does not cover untracked files",
+    ]);
+    expect(untrackedIgnoreFindings("committer-checkpoint", "## Protocol\n\n1. **Survey repo** — read the log.\n")).toEqual([
+      "committer-checkpoint carries no gitignore staging step",
+    ]);
+  });
+});
+
+// Each doctrine sentence has one authoritative home in the ground rules, so the
+// same wording landing in a definition or a skill teaches the rule twice on a
+// layer that can drift from the original. The tokens are the wording the ground
+// rules own; AGENTS.md is the home, so its copy is exempt from the sweep.
+const RULE_HOME_DOCTRINE_TOKENS = [
+  "Compound Commands",
+  "by-design wall",
+  "curator-managed",
+  "Start every response with",
+];
+
+function ruleHomeEntries() {
+  const skills = readdirSync(join(ROOT, "skills"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => `skills/${entry.name}/SKILL.md`)
+    .filter((relative) => existsSync(join(ROOT, relative)));
+  return [
+    ["AGENTS.md", readRoot("AGENTS.md")],
+    ...agentFiles().map((name) => [`agents/${name}`, readAgent(name)]),
+    ...skills.map((relative) => [relative, readRoot(relative)]),
+  ];
+}
+
+function ruleHomeFindings(entries) {
+  const findings = [];
+  for (const [label, content] of entries) {
+    if (label === "AGENTS.md") continue;
+    for (const token of RULE_HOME_DOCTRINE_TOKENS) {
+      if (content.includes(token)) findings.push(`${label} restates the ground rules' "${token}"`);
+    }
+  }
+  return findings;
+}
+
+describe("rule home exclusions", () => {
+  it("keeps the doctrine wording out of every definition and skill body", () => {
+    expect(ruleHomeFindings(ruleHomeEntries())).toEqual([]);
+  });
+
+  it("reds each doctrine token reintroduced below the ground rules", () => {
+    for (const token of RULE_HOME_DOCTRINE_TOKENS) {
+      expect(ruleHomeFindings([["agents/analyzer.md", `a rule that re-teaches: ${token}`]])).toEqual([
+        `agents/analyzer.md restates the ground rules' "${token}"`,
+      ]);
+      expect(ruleHomeFindings([["skills/kd-system/SKILL.md", `guidance that re-teaches: ${token}`]])).toEqual([
+        `skills/kd-system/SKILL.md restates the ground rules' "${token}"`,
+      ]);
+    }
+    expect(ruleHomeFindings(ruleHomeEntries())).toEqual([]);
+  });
+
+  it("leaves the ground rules' own copy exempt as the doctrine's home", () => {
+    // The home layer carries the doctrine (or the exemption would be vacuous),
+    // and the sweep reports nothing for it because the label never enters below.
+    const ground = readRoot("AGENTS.md");
+    expect(ground).toContain("Compound Commands");
+    expect(ruleHomeFindings([["AGENTS.md", ground]])).toEqual([]);
+  });
+});
+
+// The shared principle bodies are agent-layer rules tailoring the shared
+// principles to each role's work, so two definitions carrying the same body is
+// copy-paste the layer rule exists to prevent. Presence per agent is not
+// required — only that a body appearing under one name is that role's own text.
+const SHARED_PRINCIPLE_NAMES = ["Active Partner", "User Purpose Check", "Escalate when stuck"];
+
+function principleBody(content, name) {
+  const match = content.match(new RegExp(`^- \\*\\*${name}\\*\\*: *(.*)$`, "m"));
+  if (match === null) return null;
+  return match[1].replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+function principleDistinctnessFindings(entries = agentFiles().map((name) => [name, readAgent(name)])) {
+  const findings = [];
+  for (const name of SHARED_PRINCIPLE_NAMES) {
+    const holdersByBody = new Map();
+    for (const [label, content] of entries) {
+      const body = principleBody(content, name);
+      if (body === null || body === "") continue;
+      const holders = holdersByBody.get(body) ?? [];
+      holders.push(label);
+      holdersByBody.set(body, holders);
+    }
+    for (const holders of holdersByBody.values()) {
+      if (holders.length > 1) {
+        findings.push(`the "${name}" principle body is identical in ${holders.join(" and ")}`);
+      }
+    }
+  }
+  return findings;
+}
+
+describe("principle bodies role-tailored", () => {
+  it("keeps each shared principle body distinct across the definitions", () => {
+    expect(principleDistinctnessFindings()).toEqual([]);
+  });
+
+  it("reds a principle body copied from one definition into another", () => {
+    const donor = principleBody(readAgent("analyzer.md"), "Active Partner");
+    expect(donor, "the donor definition must carry the principle").toBeTruthy();
+    const source = readAgent("artisan.md");
+    const copied = source.replace(/^- \*\*Active Partner\*\*: .*$/m, () => `- **Active Partner**: ${donor}`);
+    expect(copied, "the recipient must carry its own principle body").not.toBe(source);
+    expect(
+      principleDistinctnessFindings([
+        ["analyzer.md", readAgent("analyzer.md")],
+        ["artisan.md", copied],
+      ])
+    ).toEqual(['the "Active Partner" principle body is identical in analyzer.md and artisan.md']);
+  });
+
+  it("stays silent on a definition that carries no shared principle", () => {
+    // Presence per agent is not the contract, so a file without the section
+    // contributes no body and no finding.
+    expect(principleBody(readAgent("overseer.md"), "Active Partner")).toBeNull();
+    expect(
+      principleDistinctnessFindings([
+        ["analyzer.md", readAgent("analyzer.md")],
+        ["overseer.md", readAgent("overseer.md")],
+      ])
+    ).toEqual([]);
+  });
+});
+
+// The frontmatter description overlaps itself: the leading clause already maps
+// the codebase, and the trailing sentences repeat that purpose two more ways.
+// Consolidation keeps the purpose stated once, so both surviving together is the
+// pre-correction state and neither surviving is the sentence dropped instead of
+// consolidated.
+const EXPLORER_OVERLAPPING_DESCRIPTIONS = [
+  "Provides context reports for planning",
+  "Perform analysis to create comprehensive project maps",
+];
+
+function explorerDescriptionFindings(content = readAgent("explorer.md")) {
+  const match = content.match(/^description:\s*"(.*)"\s*$/m);
+  if (match === null) return ["explorer.md carries no frontmatter description"];
+  const description = match[1];
+  const stated = EXPLORER_OVERLAPPING_DESCRIPTIONS.filter((sentence) => description.includes(sentence));
+  if (stated.length > 1) return ["explorer.md description states the planning and mapping sentences twice"];
+  if (stated.length === 0) return ["explorer.md description carries neither the planning nor the mapping sentence"];
+  if (!/\bmap/i.test(description)) return ["explorer.md description states no mapping purpose"];
+  return [];
+}
+
+describe("explorer description stated once", () => {
+  it("states the overlapping description purpose exactly once", () => {
+    expect(explorerDescriptionFindings()).toEqual([]);
+  });
+
+  it("reds both overlapping sentences surviving the consolidation", () => {
+    const both =
+      'description: "Explores codebases to map structure. Provides context reports for planning. Perform analysis to create comprehensive project maps."\n';
+    expect(explorerDescriptionFindings(both)).toEqual([
+      "explorer.md description states the planning and mapping sentences twice",
+    ]);
+  });
+
+  it("reds a description that drops the pair instead of consolidating it", () => {
+    const dropped = 'description: "Reads files."\n';
+    expect(explorerDescriptionFindings(dropped)).toEqual([
+      "explorer.md description carries neither the planning nor the mapping sentence",
+    ]);
+    const noPurpose = 'description: "Provides context reports for planning."\n';
+    expect(explorerDescriptionFindings(noPurpose)).toEqual(["explorer.md description states no mapping purpose"]);
+    expect(explorerDescriptionFindings("mode: subagent\n")).toEqual(["explorer.md carries no frontmatter description"]);
   });
 });
 

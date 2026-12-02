@@ -139,4 +139,4 @@ Read the specification, break it into the smallest independently verifiable step
 
 ## Context Marker
 
-Start every response with 🗺.
+🗺

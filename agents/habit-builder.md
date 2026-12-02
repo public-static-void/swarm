@@ -157,4 +157,4 @@ Collect, analyze, classify, and document process friction findings from KDs.
 
 ## Context Marker
 
-Start every response with 🔄.
+🔄
