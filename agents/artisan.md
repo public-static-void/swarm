@@ -281,6 +281,9 @@ permissions:
     resource: "composer fix*"
     effect: allow
   - action: shell
+    resource: "composer audit*"
+    effect: allow
+  - action: shell
     resource: "make test*"
     effect: allow
   - action: shell
@@ -458,22 +461,31 @@ permissions:
     resource: "df*"
     effect: allow
   - action: shell
-    resource: "docker compose up -d"
+    resource: "podman ps"
     effect: allow
   - action: shell
-    resource: "docker compose down"
+    resource: "podman logs*"
     effect: allow
   - action: shell
-    resource: "docker compose logs*"
+    resource: "podman inspect*"
     effect: allow
   - action: shell
-    resource: "docker compose ps*"
+    resource: "podman network ls"
     effect: allow
   - action: shell
-    resource: "docker compose exec*"
+    resource: "podman pull*"
     effect: allow
   - action: shell
-    resource: "docker compose run --rm*"
+    resource: "podman run*"
+    effect: allow
+  - action: shell
+    resource: "podman stop*"
+    effect: allow
+  - action: shell
+    resource: "podman rm*"
+    effect: allow
+  - action: shell
+    resource: "podman exec*"
     effect: allow
   - action: shell
     resource: "podman compose up -d"
@@ -492,24 +504,6 @@ permissions:
     effect: allow
   - action: shell
     resource: "podman compose run --rm*"
-    effect: allow
-  - action: shell
-    resource: "compose up -d"
-    effect: allow
-  - action: shell
-    resource: "compose down"
-    effect: allow
-  - action: shell
-    resource: "compose logs*"
-    effect: allow
-  - action: shell
-    resource: "compose ps*"
-    effect: allow
-  - action: shell
-    resource: "compose exec*"
-    effect: allow
-  - action: shell
-    resource: "compose run --rm*"
     effect: allow
   - action: shell
     resource: "docker ps"
@@ -539,31 +533,58 @@ permissions:
     resource: "docker stop*"
     effect: allow
   - action: shell
-    resource: "podman ps"
+    resource: "docker compose up -d"
     effect: allow
   - action: shell
-    resource: "podman logs*"
+    resource: "docker compose down"
     effect: allow
   - action: shell
-    resource: "podman inspect*"
+    resource: "docker compose logs*"
     effect: allow
   - action: shell
-    resource: "podman network ls"
+    resource: "docker compose ps*"
     effect: allow
   - action: shell
-    resource: "podman pull*"
+    resource: "docker compose exec*"
     effect: allow
   - action: shell
-    resource: "podman run*"
+    resource: "docker compose run --rm*"
     effect: allow
   - action: shell
-    resource: "podman stop*"
+    resource: "compose up -d"
     effect: allow
   - action: shell
-    resource: "podman rm*"
+    resource: "compose down"
     effect: allow
   - action: shell
-    resource: "podman exec*"
+    resource: "compose logs*"
+    effect: allow
+  - action: shell
+    resource: "compose ps*"
+    effect: allow
+  - action: shell
+    resource: "compose exec*"
+    effect: allow
+  - action: shell
+    resource: "compose run --rm*"
+    effect: allow
+  - action: shell
+    resource: "apptainer build*"
+    effect: allow
+  - action: shell
+    resource: "apptainer instance list**"
+    effect: allow
+  - action: shell
+    resource: "apptainer instance start**"
+    effect: allow
+  - action: shell
+    resource: "apptainer instance stop**"
+    effect: allow
+  - action: shell
+    resource: "apptainer instance inspect**"
+    effect: allow
+  - action: shell
+    resource: "apptainer exec*"
     effect: allow
   - action: shell
     resource: "lsof -i :*"
@@ -603,6 +624,7 @@ Read the specification and plan, implement each step, write tests, produce one m
    Every leg that leaves its declared gate unrunnable through denial records the 4-field delta row in the impl KD handoff block — declared gate, attempted alternatives, actually-run gate (the gate run, with static verification recorded where denial stands), run status (PASS / FAIL / NOT-RUN) — for Inspector consumption.
 
    A green gate run is the precondition for every Committer dispatch; the repository's commit hook enforces the same gates automatically at commit time. Report the verified green run in the impl KD.
+
 7. Implement incrementally — one plan step at a time. Each dispatch produces exactly one `impl-` KD, named milestone-scoped per the naming contract: `knowledge/impl-<milestone_id>-<name>-<session_id>-gen<N>.md` — the dispatched milestone ID is the first token after `impl-` (e.g. `knowledge/impl-M4-checkoff-ses_abc-gen0.md`). Write that one milestone-scoped summary at milestone close; per-step evidence rides the CHECKPOINT KDs the Committer writes at each step. Writing that impl KD checks the milestone off in the registry (the gate auto-advances it to checked-off — the KD on disk is the verifiable evidence of completion). The completion gate reads those impl KDs back: the SWARM→VERIFY transition fires when every registry milestone row is checked-off AND its impl KD is on disk, so the milestone-scoped summary you write at close is also the gate input that eventually releases the lifecycle to VERIFY. After each plan step: dispatch the Committer (see Dispatching Committer). After dispatch, verify the CHECKPOINT KD was created before proceeding to the next step (see Checkpoint Verification). This dispatch is unconditional: after every plan step the Committer dispatch happens with the checkpoint field set, whether or not the dispatch scope mentions checkpoint fields — a scope that omits them leaves the dispatch required. Step 6 resolves the same way: a red gate run means fix the failure, re-run green, then dispatch; a red gate delays the dispatch, and the dispatch still happens.
 
 8. Write tests first (TDD: red → green → refactor)
@@ -646,6 +668,7 @@ The gate extracts these fields from the prompt text and renders the checkpoint d
 The resume handle travels as the subagent call's `sessionID` argument: pass the prior call's `sessionID` to resume that instance, or omit the argument for a fresh one. The tool's use of the handle — resuming the invoked subagent session with its in-flight context and partial work — is harness-side; no prompt field carries a handle, and nothing in this layer writes a prompt value into the argument.
 
 **Reuse the same instance** (pass the prior call's `sessionID`) when the re-dispatch targets the same artifact — same RESULT KD path, same milestone row, or same KD artifact amendment — including when the prior dispatch:
+
 - returned an empty result;
 - stopped mid-task before completing;
 - exhausted its token budget;
@@ -653,6 +676,7 @@ The resume handle travels as the subagent call's `sessionID` argument: pass the 
 - emitted a tool call as literal markup text and went idle without executing — re-dispatch the same instance with an explicit completion scope: name the still-required actions and deliverables, and record the idle failure as a friction row in the producing KD.
 
 **Start a fresh instance** (omit `sessionID`) for a genuinely new task, including when the prior dispatch:
+
 - is looping or repeating the same action without progress;
 - is misbehaving or producing unreliable output;
 - has a prior session that is stale or evicted.
