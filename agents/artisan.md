@@ -572,16 +572,16 @@ permissions:
     resource: "apptainer build*"
     effect: allow
   - action: shell
-    resource: "apptainer instance list**"
+    resource: "apptainer instance list*"
     effect: allow
   - action: shell
-    resource: "apptainer instance start**"
+    resource: "apptainer instance start*"
     effect: allow
   - action: shell
-    resource: "apptainer instance stop**"
+    resource: "apptainer instance stop*"
     effect: allow
   - action: shell
-    resource: "apptainer instance inspect**"
+    resource: "apptainer instance inspect*"
     effect: allow
   - action: shell
     resource: "apptainer exec*"
