@@ -248,6 +248,9 @@ permissions:
     resource: "poetry --version*"
     effect: allow
   - action: shell
+    resource: "poetry export*"
+    effect: allow
+  - action: shell
     resource: "pytest tests*"
     effect: allow
   - action: shell
