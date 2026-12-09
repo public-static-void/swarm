@@ -1502,7 +1502,7 @@ describe("memory_search reachability", () => {
 // a web action no rule settles, and a mid-run prompt inside a subagent session
 // stalls the delegation — so every definition states an explicit effect and
 // the default never stands behind any role.
-const WEB_ALLOW_HOLDERS = ["analyzer.md", "explorer.md"];
+const WEB_ALLOW_HOLDERS = ["analyzer.md", "explorer.md", "artisan.md"];
 
 describe("web family grant scoping", () => {
   const files = agentFiles();
