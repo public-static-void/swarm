@@ -36,10 +36,10 @@ permissions:
     effect: deny
   - action: webfetch
     resource: "*"
-    effect: deny
+    effect: allow
   - action: websearch
     resource: "*"
-    effect: deny
+    effect: allow
   - action: external_directory
     resource: "*"
     effect: deny
