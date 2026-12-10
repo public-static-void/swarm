@@ -59,6 +59,7 @@ Covers systematic code review processes including review criteria evaluation, V-
 - [ ] Public API changes documented in API specification or OpenAPI/Swagger definitions
 - [ ] Configuration changes documented with defaults, valid values, and effects
 - [ ] Non-trivial logic carries an inline comment that names the chosen option, the plausible alternative, and the deciding property — correctness, exactness, cost, or compatibility — and describes the current design, with the edit history in version control; the code states its mechanics through its names
+- [ ] Documentation references the artifact by content — a heading, a symbol, a path, or an API name — while a line sits in the captured evidence cell with its capture date, the record of the moment it was observed
 - [ ] Breaking changes include migration guide or deprecation notice
 
 ### Instruction Framing
@@ -76,10 +77,10 @@ Covers systematic code review processes including review criteria evaluation, V-
 
 ### Structured Review Comment Format
 
-Review comments follow a consistent format: location -> issue type -> description -> recommendation.
+Review comments follow a consistent format: location -> issue type -> description -> recommendation. The location is the captured evidence cell — the file and line with the capture date the line was read — and a recommendation that must keep resolving anchors by heading, symbol, path, or API name.
 
 ```
-📍 File: src/services/order.ts, Line 45
+📍 File: src/services/order.ts, Line 45 (captured 2026-12-10)
 🚫 Blocking: Missing input validation
 💬 The `quantity` parameter is used in arithmetic without validation. Negative or zero values will produce incorrect totals.
 ✅ Recommendation: Add validation at the service boundary: if (quantity <= 0) throw new ValidationError('Quantity must be positive');

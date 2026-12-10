@@ -92,11 +92,16 @@ artifact and saw the defect — the traceability pass, the audit sweep or the pu
 check — so the owning phase knows which consumption found it. `Milestone` stays
 provenance: the gate reads `reopen_target`.
 
+The finding's `File` field carries the captured evidence cell: the path, the line,
+and the capture date the line was read. A reference the repair keeps resolving
+anchors by heading, symbol, path, or API name, so it reads the same after the code
+moves.
+
 ### F001: {{finding title}}
 
 - **Requirement**: {{R001}}
 - **Plan Step**: {{P001}}
-- **File**: {{path/to/file}}:{{line}}
+- **File**: {{path/to/file}}:{{line}} (captured {{YYYY-MM-DD}})
 - **Severity**: {{critical / major / minor}}
 - **Status**: {{PASS / FAIL}}
 - **Detail**: {{what's wrong and why}}

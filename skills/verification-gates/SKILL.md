@@ -127,7 +127,7 @@ Tests verify behavior, not wording. Group tests by behavior — one group per be
 1. Inspector receives the artifact and the relevant SPEC + PLAN KDs
 2. Inspector iterates through each acceptance criterion
 3. For each criterion, record PASS or FAIL with evidence
-4. If FAIL, trace to the specific requirement code and plan-step code (code plus file:line)
+4. If FAIL, trace to the specific requirement code and plan-step code (code plus the captured evidence cell: file:line with its capture date), and anchor the durable part of the finding by heading, symbol, path, or API name
 5. Write the verdict into the REVIEW KD frontmatter (`verdict: PASS | FAIL`) — the single machine source for the VERIFY gate
 6. Produce ONE REVIEW KD containing the Review Findings (with traceability matrix) and the Audit section (Scope, Risk Summary, Security Findings)
 7. On FAIL, the gate regresses VERIFY→SWARM automatically: the producer fixes the findings, re-submits, and the Inspector re-reviews — repeat until PASS or diminishing returns

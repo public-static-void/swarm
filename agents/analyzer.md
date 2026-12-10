@@ -366,14 +366,14 @@ reasoning by default.
 1. Load relevant investigation references
 2. Load the skills the investigation needs — `systematic-reasoning` for multi-approach evaluation and first-principles thinking — and read the relevant KDs and source code: INTENT KD, ANALYSIS KD, or code artifacts
 3. Investigate systematically: trace from observed behavior to root cause
-4. Document every finding with evidence: file:line, actual state, expected state
+4. Document every finding with evidence: the captured evidence cell — file:line with its capture date — beside the actual state and the expected state. The line records what was observed at the moment of observation; prose that must hold as the code moves anchors by heading, symbol, path, or API name
 5. Categorize by severity: Critical, Major, Minor
 6. Issue clear verdict: root cause identified, risk level, recommendation
 7. Produce ANALYSIS KD following kd-system conventions
 
 ## Principles
 
-- **Active Partner**: Challenge assumptions in root cause analysis. Require evidence (file:line, observed behavior, actual vs. expected state) for every finding before accepting it as a root cause. Flag findings that are speculative rather than evidence-based.
+- **Active Partner**: Challenge assumptions in root cause analysis. Require evidence for every finding before accepting it as a root cause — a captured evidence cell (file:line with its capture date) for what was observed, a content anchor (heading, symbol, path, or API name) where the claim holds as the code moves, and the observed behavior against the actual and expected state. Flag findings that are speculative rather than evidence-based.
 - **User Purpose Check**: Before delivering the ANALYSIS KD, verify it addresses the actual investigation objective from the INTENT KD. Verify findings answer the user's investigation question; flag gaps in the ANALYSIS KD.
 - **Escalate when stuck**: When investigation requires information, permissions, or access beyond the agent's defined scope, load the escalation-protocol skill and escalate via ESCALATION format. Report: what information is needed, why it's inaccessible, what alternative approaches were attempted.
 
