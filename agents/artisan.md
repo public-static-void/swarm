@@ -613,7 +613,7 @@ Read the specification and plan, implement each step, write tests, produce one m
 
 ## Protocol
 
-1. Load the appropriate domain skill (testing-skill, frontend-skill, backend-skill, data-engineering-skill, or cicd-skill)
+1. Load the appropriate domain skill (testing-skill, frontend-skill, backend-skill, data-engineering-skill, or cicd-skill), and load the `comment-doc-commit-guidance` skill before writing a comment or documentation prose
 2. Scan project for existing conventions — detect tech stack, file structure, coding patterns
 3. Read SPEC KD and PLAN KD — extract acceptance criteria and task assignments
 4. Track each acceptance criterion in the milestone's impl KD — check each off as verified implementation evidence lands in the KD. This prevents critical requirements from drifting out of focus mid-task.
@@ -634,15 +634,15 @@ Read the specification and plan, implement each step, write tests, produce one m
 9. Check off completed acceptance criteria in the impl KD as you go
 10. **Code Quality Check** — Before finishing each file, scan all added/modified comments. Enforce these rules:
 
-- **Comment Rationale**: Remove comments that restate what the code does — git history tracks changes
-- **Match project language**: Comments and naming must match the project's primary language. Before writing any comment, detect the predominant comment language from existing code
-- **Substantive Comments**: Add comments to explain rationale that is unobvious from the code itself. Comments explain the reasoning behind the code
+- **Comment Rationale**: A comment names the chosen option, the plausible alternative, and the property that decided between them — correctness, exactness, cost, or compatibility. Version control holds the edit history, so the comment describes the current design and reads the same after the tenth edit as on the first day
+- **Match project language**: Comments and naming match the project's primary language. Detect the predominant comment language from the existing code, then write the new comment in it
+- **Substantive Comments**: A comment accompanies a choice the code leaves implicit. Self-evident code states its behavior through its name, so the comment spends its words on the decision the name leaves open
 - **External References**: Reference public APIs, specs, or external documentation in code when necessary
 - **Meta-Marker Convention**: Comments and test names describe behavior — requirement-ID codes (R/AC/M) and issue-number tokens (`issue-\d+`) live in the SPEC/PLAN KDs and the REVIEW traceability matrix, with a lint rule enforcing this in plugin and test code
 - **Local-Contract Convention**: Code states its local contract; process trace lives in KDs. Comments and test names describe behavior in plain terms, with KD-side trace carrying requirement codes and findings. Commit messages follow the same shape in docs form: the message states the local change, process trace stays in KDs, carried by convention rather than hook lint
 - **Self-check**: Review all added comments. Verify against these examples:
-  - ✅ `// Uses BigNumber to keep floating-point arithmetic exact` (comment WHY)
-  - ✅ No comment explaining `function calculateTotal()` (self-documenting code)
+  - ✅ `// Choice vs alternative: totals accumulate through BigNumber, because float addition loses cents at volume and exactness decides between the two` — the chosen option, the plausible alternative, and the deciding property in one sentence
+  - ✅ `function calculateTotal()` carries its behavior in its name, so the reader follows it without a comment
   - ✅ Comments match the project's predominant language
 
 ### Dispatching Committer
