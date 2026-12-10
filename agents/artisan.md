@@ -634,14 +634,14 @@ Read the specification and plan, implement each step, write tests, produce one m
 9. Check off completed acceptance criteria in the impl KD as you go
 10. **Code Quality Check** — Before finishing each file, scan all added/modified comments. Enforce these rules:
 
-- **Comment Rationale**: A comment names the chosen option, the plausible alternative, and the property that decided between them — correctness, exactness, cost, or compatibility. Version control holds the edit history, so the comment describes the current design and reads the same after the tenth edit as on the first day
+- **Comment Rationale**: A comment names the chosen option, the plausible alternative, and the deciding property — correctness, exactness, cost, or compatibility. Version control holds the edit history, so the comment describes the current design and reads the same after the tenth edit as on the first day
 - **Match project language**: Comments and naming match the project's primary language. Detect the predominant comment language from the existing code, then write the new comment in it
 - **Substantive Comments**: A comment accompanies a choice the code leaves implicit. Self-evident code states its behavior through its name, so the comment spends its words on the decision the name leaves open
 - **External References**: Reference public APIs, specs, or external documentation in code when necessary
 - **Meta-Marker Convention**: Comments and test names describe behavior — requirement-ID codes (R/AC/M) and issue-number tokens (`issue-\d+`) live in the SPEC/PLAN KDs and the REVIEW traceability matrix, with a lint rule enforcing this in plugin and test code
 - **Local-Contract Convention**: Code states its local contract; process trace lives in KDs. Comments and test names describe behavior in plain terms, with KD-side trace carrying requirement codes and findings. Commit messages follow the same shape in docs form: the message states the local change, process trace stays in KDs, carried by convention rather than hook lint
 - **Self-check**: Review all added comments. Verify against these examples:
-  - ✅ `// Choice vs alternative: totals accumulate through BigNumber, because float addition loses cents at volume and exactness decides between the two` — the chosen option, the plausible alternative, and the deciding property in one sentence
+  - ✅ `// Choice vs alternative: totals accumulate through BigNumber, because float addition loses cents at volume and exactness decides between the two` — the choice, the alternative, and the fact that decided it, in one sentence
   - ✅ `function calculateTotal()` carries its behavior in its name, so the reader follows it without a comment
   - ✅ Comments match the project's predominant language
 

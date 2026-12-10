@@ -2741,6 +2741,47 @@ describe("rule layers state their rules self-containedly", () => {
     expect(roleNamePattern().test(roleBound), "a role name must red").toBe(true);
     expect("Every behavioral instruction states the expected action directly").not.toContain("reviewed change");
   });
+
+  // A request to explain why asks for the choice the solution encodes. Two
+  // layers meet that request: the implementation role at the moment it writes a
+  // comment, and the review criterion at the moment it judges one. Both state
+  // the three parts in the same vocabulary, whole, where their own reader
+  // stands — a review that defines "why" differently from the writing rule
+  // approves the comment the writer was told to produce, or rejects it.
+  const ALTERNATIVE_PROPERTY_FACTS = ["chosen option", "plausible alternative", "deciding property"];
+
+  const artisanCodeQuality = headingRegion(
+    readAgent("artisan.md"),
+    "10. **Code Quality Check**",
+    "\n### Dispatching Committer"
+  );
+  const reviewDocumentation = headingRegion(reviewSkill, "### Documentation", "\n### ");
+
+  it("states the alternative-and-property clause at the authored and reviewed sites", () => {
+    for (const [site, region] of [
+      ["agents/artisan.md Code Quality Check", artisanCodeQuality],
+      ["code-review-skill Documentation", reviewDocumentation],
+    ]) {
+      expect(region, `${site} must carry the section`).not.toBe("");
+      expect(missingFacts(region, ALTERNATIVE_PROPERTY_FACTS), `${site} states the clause whole`).toEqual([]);
+    }
+    // The same split of the two adjacent referents: the comment describes the
+    // current design, and the edit history lives in version control.
+    expect(artisanCodeQuality).toContain("current design");
+    expect(artisanCodeQuality).toContain("edit history");
+  });
+
+  it("fails a site stripped of the clause", () => {
+    // Injected offender: the wording each site used to carry — "rationale (why)"
+    // and a bare "WHY" label — satisfies a check that asks for the word alone,
+    // so the three-part list is what this pin rests on.
+    for (const stripped of [
+      artisanCodeQuality.split("plausible alternative").join(""),
+      reviewDocumentation.split("plausible alternative").join(""),
+    ]) {
+      expect(missingFacts(stripped, ALTERNATIVE_PROPERTY_FACTS)).toEqual(["plausible alternative"]);
+    }
+  });
 });
 
 // The escalation route names the skill the Overseer reaches for, so the
