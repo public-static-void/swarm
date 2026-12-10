@@ -2782,6 +2782,93 @@ describe("rule layers state their rules self-containedly", () => {
       expect(missingFacts(stripped, ALTERNATIVE_PROPERTY_FACTS)).toEqual(["plausible alternative"]);
     }
   });
+
+  // A line number records what was observed at the moment of observation, so it
+  // is the evidence cell of a finding and it is read with the date it was read.
+  // Durable prose references the artifact by content instead, so its references
+  // survive the code moving beneath them. Both protocols keep the citation duty
+  // they already carried: the split moves the line into the cell, not out of
+  // the finding.
+  const CAPTURED_EVIDENCE_FACTS = ["captured evidence", "capture date"];
+  const CONTENT_ANCHOR_FACTS = ["heading", "symbol", "API name"];
+
+  const analyzerAgent = readAgent("analyzer.md");
+  const inspectorAgent = readAgent("inspector.md");
+  const gatesSkill = readRoot(join("skills", "verification-gates", "SKILL.md"));
+  const reviewTemplateSkill = readRoot(join("skills", "template-review", "SKILL.md"));
+
+  const analyzerProtocol = headingRegion(analyzerAgent, "## Protocol", "## Principles");
+  const analyzerPrinciples = headingRegion(analyzerAgent, "## Principles", "## Constraints");
+  const inspectorCore = headingRegion(inspectorAgent, "## Core Responsibility", "## Identity");
+  const inspectorProtocol = headingRegion(inspectorAgent, "### Standard Protocol", "### Audit Protocol");
+  const inspectorPrinciples = headingRegion(inspectorAgent, "## Principles", "## Verdict Rules");
+  const inspectorConstraints = headingRegion(inspectorAgent, "## Constraints", "## Context Marker");
+  const gatesProtocol = headingRegion(gatesSkill, "## Gate Protocol", "### VERIFY Acceptance Proof");
+  const reviewFindingsIntro = headingRegion(reviewTemplateSkill, "## Review Findings", "### F001:");
+  const reviewFindingShape = headingRegion(reviewTemplateSkill, "### F001:", "### F002:");
+  const reviewDocumentationSite = headingRegion(reviewSkill, "### Documentation", "\n### ");
+  const reviewCommentFormat = headingRegion(
+    reviewSkill,
+    "### Structured Review Comment Format",
+    "\n### "
+  );
+
+  // Every evidence site states the captured cell with its date. The comment
+  // format is the site whose cell is the line example itself, so it states the
+  // date without restating the anchor taxonomy the joined prose carries.
+  const CAPTURED_CELL_SITES = [
+    ["agents/analyzer.md Protocol step 4", analyzerProtocol],
+    ["agents/analyzer.md Principles", analyzerPrinciples],
+    ["agents/inspector.md Core Responsibility", inspectorCore],
+    ["agents/inspector.md Standard Protocol", inspectorProtocol],
+    ["agents/inspector.md Principles", inspectorPrinciples],
+    ["agents/inspector.md Constraints", inspectorConstraints],
+    ["verification-gates Gate Protocol", gatesProtocol],
+    ["template-review Review Findings", reviewFindingsIntro],
+    ["code-review-skill Documentation", reviewDocumentationSite],
+    ["code-review-skill Structured Review Comment Format", reviewCommentFormat],
+  ];
+  const CONTENT_ANCHOR_SITES = CAPTURED_CELL_SITES.filter(([, region]) => region !== reviewCommentFormat);
+
+  it("states the captured evidence cell with its capture date at every evidence site", () => {
+    for (const [site, region] of CAPTURED_CELL_SITES) {
+      expect(region, `${site} must carry the section`).not.toBe("");
+      expect(missingFacts(region, CAPTURED_EVIDENCE_FACTS), `${site} states the captured cell with its date`).toEqual(
+        []
+      );
+    }
+    expect(reviewFindingShape, "the finding shape must carry File").toContain("**File**");
+    expect(reviewFindingShape, "the finding field carries the date it was captured").toMatch(
+      /captured \{\{YYYY-MM-DD\}\}/
+    );
+  });
+
+  it("states the content anchor beside the captured cell", () => {
+    for (const [site, region] of CONTENT_ANCHOR_SITES) {
+      expect(missingFacts(region, CONTENT_ANCHOR_FACTS), `${site} anchors durable prose by content`).toEqual([]);
+    }
+  });
+
+  it("keeps the mandatory finding-citation duty at both protocols", () => {
+    // The split moves the line into the evidence cell; the duty that a finding
+    // carries its evidence stays where it was stated.
+    expect(analyzerProtocol).toContain("Document every finding with evidence");
+    expect(inspectorCore).toContain("Document findings with evidence");
+    expect(inspectorConstraints).toContain("Evidence is mandatory for every finding");
+    expect(gatesProtocol).toContain("requirement code and plan-step code");
+  });
+
+  it("reds an evidence site stripped of its capture date", () => {
+    // Each site is stripped on its own, so a report names the site that lost
+    // the date rather than the whole sweep.
+    for (const [site, region] of CAPTURED_CELL_SITES) {
+      const stripped = region.split("capture date").join("");
+      expect(stripped, `${site} must carry the capture date to strip`).not.toBe(region);
+      expect(missingFacts(stripped, CAPTURED_EVIDENCE_FACTS), `${site} reds without its capture date`).toEqual([
+        "capture date",
+      ]);
+    }
+  });
 });
 
 // The escalation route names the skill the Overseer reaches for, so the
