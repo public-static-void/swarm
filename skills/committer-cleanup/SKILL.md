@@ -13,6 +13,8 @@ CLEANUP mode commits any remaining changes and pushes to the remote. This mode h
 
 Load this skill when dispatched in CLEANUP mode by the Overseer (Phase 11 — commit and push).
 
+Load the `comment-doc-commit-guidance` skill before writing a message; it carries the writing doctrine for comments, documentation, and commit messages, and the clause below states its commit-content rule.
+
 ## Commit Protocol
 
 1. **Group commits** — one coherent group per CLEANUP KD scope. Prevents mixing unrelated changes.
@@ -45,6 +47,7 @@ Load this skill when dispatched in CLEANUP mode by the Overseer (Phase 11 — co
    - Subject line omits trailing period
    - Subject line ≤72 characters
    - The `<type>(<scope>): <description>` message format detailed under Semantic Commit Convention in this skill
+   - **Commit content**: the subject carries the shape `<type>(<scope>): <imperative description>`, at most 72 characters. The body states the semantic effect of the change for a reader of the code; where the approach is non-obvious, the body names the alternative the commit passes over and the deciding property — correctness, exactness, cost, or compatibility. The process trace — milestones, acceptance criteria, phases, and review verdicts — lives in the KDs.
 
 9. **Stage** — Select one coherent group, verify clean working tree, review the batch's full content with `git diff -- <files>` limited to the batch's files, then `git add <files>`.
 
@@ -90,9 +93,12 @@ After verification passes:
 **Rules:** Scope required if ≥80% of representative commits use scope. Subject: imperative present tense, ≤72 chars, omits trailing period.
 
 **Commit message format:** `<type>(<scope>): <description>`
+
+**Commit content:** the subject carries the shape `<type>(<scope>): <imperative description>`, at most 72 characters. The body states the semantic effect of the change for a reader of the code; where the approach is non-obvious, the body names the alternative the commit passes over and the deciding property. The process trace — milestones, acceptance criteria, phases, and review verdicts — lives in the KDs, and the message describes the commit as it lands.
+
 - **type**: `feat`, `fix`, `chore`, `refactor`, `docs`, or `test`
 - **scope**: the component or module affected
-- **description**: what changed and why, from a user perspective — written as if telling a colleague who has not read the code, focusing on semantic meaning. The message states the local change in docs form; process trace stays in the KDs.
+- **description**: the change the commit lands, in the imperative present tense, written for a reader of the code
 
 ## Exit
 
