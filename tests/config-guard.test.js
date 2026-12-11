@@ -2869,6 +2869,90 @@ describe("rule layers state their rules self-containedly", () => {
       ]);
     }
   });
+
+  // A commit message carries its subject and the design decision the commit
+  // lands. One dispatch loads one committer mode skill, so each mode states the
+  // content rule whole at the step that writes the message and again in the
+  // convention it applies: a rule left in a neighbouring mode strands the
+  // committer that loaded this one. The body states the semantic effect, a
+  // non-obvious approach names the alternative and the deciding property, and
+  // the process trace stays in the KDs that hold the record of the work.
+  const COMMIT_CONTENT_FACTS = [
+    "<type>(<scope>): <imperative description>",
+    "72 characters",
+    "semantic effect",
+    "alternative",
+    "deciding property",
+  ];
+
+  const checkpointSkill = readRoot(join("skills", "committer-checkpoint", "SKILL.md"));
+  const cleanupSkill = readRoot(join("skills", "committer-cleanup", "SKILL.md"));
+  const checkpointProtocol = headingRegion(
+    checkpointSkill,
+    "## Protocol",
+    "\n## Semantic Commit Convention"
+  );
+  const checkpointConvention = headingRegion(
+    checkpointSkill,
+    "## Semantic Commit Convention",
+    "\n## Exit"
+  );
+  const cleanupProtocol = headingRegion(cleanupSkill, "## Commit Protocol", "\n## Post-Commit Verification");
+  const committerContentPrinciples = headingRegion(
+    readAgent("committer.md"),
+    "## Principles",
+    "\n## Constraints"
+  );
+
+  const COMMIT_CONTENT_SITES = [
+    ["committer-checkpoint Protocol", checkpointProtocol],
+    ["committer-checkpoint Semantic Commit Convention", checkpointConvention],
+    ["committer-cleanup Commit Protocol", cleanupProtocol],
+    ["committer-cleanup Semantic Commit Convention", cleanupConvention],
+    ["committer.md Principles", committerContentPrinciples],
+  ];
+
+  it("states the commit content rule whole at every committer site", () => {
+    for (const [site, region] of COMMIT_CONTENT_SITES) {
+      expect(region, `${site} must carry the section`).not.toBe("");
+      expect(missingFacts(region, COMMIT_CONTENT_FACTS), `${site} states the content rule whole`).toEqual([]);
+      expect(region.toLowerCase(), `${site} keeps the process trace in the KDs`).toContain("process trace");
+    }
+  });
+
+  it("loads the guidance skill at both committer modes", () => {
+    for (const [site, content] of [
+      ["committer-checkpoint", checkpointSkill],
+      ["committer-cleanup", cleanupSkill],
+    ]) {
+      expect(content, `${site} carries the load instruction`).toContain(
+        "Load the `comment-doc-commit-guidance` skill"
+      );
+    }
+  });
+
+  it("keeps both committer conventions free of a sibling-skill pointer", () => {
+    for (const [site, region] of [
+      ["committer-checkpoint convention", checkpointConvention],
+      ["committer-cleanup convention", cleanupConvention],
+    ]) {
+      expect(SIBLING_OWNER_POINTER.test(region), `${site} states its rule without a pointer`).toBe(false);
+    }
+  });
+
+  it("reds a committer site stripped of the content rule", () => {
+    // Injected offender: the wording each site used to carry — "what changed and
+    // why" — asks for the delta, which names the edit rather than the decision.
+    // The strip removes the clause that states the deciding property, so a site
+    // reduced to a change narration reports the fact it lost.
+    for (const [site, region] of COMMIT_CONTENT_SITES) {
+      const stripped = region.split("deciding property").join("");
+      expect(stripped, `${site} must carry the clause to strip`).not.toBe(region);
+      expect(missingFacts(stripped, COMMIT_CONTENT_FACTS), `${site} reds without the clause`).toEqual([
+        "deciding property",
+      ]);
+    }
+  });
 });
 
 // The escalation route names the skill the Overseer reaches for, so the
