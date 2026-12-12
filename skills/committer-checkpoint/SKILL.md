@@ -13,7 +13,7 @@ CHECKPOINT mode commits changes during active development. It analyzes diffs, gr
 
 Load this skill when dispatched in CHECKPOINT mode by an Artisan with a change summary.
 
-Load the `comment-doc-commit-guidance` skill before writing a message; it carries the writing doctrine for comments, documentation, and commit messages, and the clause below states its commit-content rule.
+Load the `commit-message-guidance` skill before writing a message; it carries the subject form, the body contract, the language the message uses, and one worked exemplar, and the clause below states its commit-content rule.
 
 ## Protocol
 

@@ -2920,13 +2920,13 @@ describe("rule layers state their rules self-containedly", () => {
     }
   });
 
-  it("loads the guidance skill at both committer modes", () => {
+  it("loads the commit carrier at both committer modes", () => {
     for (const [site, content] of [
       ["committer-checkpoint", checkpointSkill],
       ["committer-cleanup", cleanupSkill],
     ]) {
       expect(content, `${site} carries the load instruction`).toContain(
-        "Load the `comment-doc-commit-guidance` skill"
+        `Load the \`${COMMIT_MESSAGE_GUIDANCE}\` skill`
       );
     }
   });
@@ -6615,6 +6615,17 @@ describe("fresh-clone integrity", () => {
 // identically in each carrier. A renamed or deleted carrier reds at the
 // instruction that names it, a hollowed carrier reds at the fact it dropped, and
 // a drifted shared clause reds at the carrier that changed it.
+//
+// Every assertion below names a carrier through these constants, so a rename
+// moves one line here and the producer map keeps its meaning. The retired
+// bundle's name lives in `RETIRED_GUIDANCE_SKILL` alone, which is the one name a
+// retirement deliberately removes from every other site.
+const COMMENTS_GUIDANCE = "code-comment-guidance";
+const DOCUMENTATION_GUIDANCE = "documentation-guidance";
+const COMMIT_MESSAGE_GUIDANCE = "commit-message-guidance";
+const CARRIER_SKILLS = [COMMENTS_GUIDANCE, DOCUMENTATION_GUIDANCE, COMMIT_MESSAGE_GUIDANCE];
+const RETIRED_GUIDANCE_SKILL = "comment-doc-commit-guidance";
+
 const CARRIER_FACTS = {
   "code-comment-guidance": [
     "chosen option",
@@ -6700,6 +6711,48 @@ function loadResolutionFindings(sites, lookup = defaultSkillLookup) {
       else if (declared !== target)
         findings.push(`${site} loads \`${target}\` and its frontmatter names \`${declared}\``);
     }
+  }
+  return findings;
+}
+
+// The artifact a role produces decides which carriers it loads: the role that
+// writes comments reads the comment rules, both roles that write documentation
+// read the documentation rules, and the two committer writing modes read the
+// commit-message rules. Keying the expectation on the site rather than on the
+// carrier name is what makes a role told to load a carrier for an artifact it
+// does not produce a finding, and what makes a missing load a finding too.
+const PRODUCER_CARRIER_LOADS = [
+  ["agents/artisan.md", [COMMENTS_GUIDANCE, DOCUMENTATION_GUIDANCE]],
+  ["agents/scribe.md", [DOCUMENTATION_GUIDANCE]],
+  ["skills/committer-checkpoint/SKILL.md", [COMMIT_MESSAGE_GUIDANCE]],
+  ["skills/committer-cleanup/SKILL.md", [COMMIT_MESSAGE_GUIDANCE]],
+];
+
+function producerLoadFindings(sites, expected = PRODUCER_CARRIER_LOADS) {
+  const owed = new Map(expected);
+  const findings = [];
+  for (const [site, content] of sites) {
+    const loaded = loadTargets(content).filter((target) => CARRIER_SKILLS.includes(target));
+    const wanted = owed.get(site) ?? [];
+    for (const target of loaded) {
+      if (!wanted.includes(target)) findings.push(`${site} loads \`${target}\`, which its artifact does not cover`);
+    }
+    for (const target of wanted) {
+      if (!loaded.includes(target)) findings.push(`${site} omits \`${target}\`, which its artifact needs`);
+    }
+  }
+  return findings;
+}
+
+// A retirement lands in two halves, and either half left standing reads as a
+// finished job: a directory that still carries the bundle, and a prose site that
+// still names it. Both are read here, because a load instruction that resolves
+// to a surviving directory passes every resolution check.
+function retiredGuidanceFindings(sites, retiredExists = existsSync(join(ROOT, "skills", RETIRED_GUIDANCE_SKILL))) {
+  const findings = retiredExists ? [`skills/${RETIRED_GUIDANCE_SKILL} survives the retirement`] : [];
+  for (const [site, content] of sites) {
+    if (content.includes(RETIRED_GUIDANCE_SKILL))
+      findings.push(`${site} names the retired skill \`${RETIRED_GUIDANCE_SKILL}\``);
   }
   return findings;
 }
@@ -6813,5 +6866,48 @@ describe("guidance carriers by artifact", () => {
       const mutated = carriers.map(([name, body], index) => [name, index === 1 ? mutate(body) : body]);
       expect(sharedClauseDrift(mutated), "a removed shared clause must red").not.toEqual([]);
     }
+  });
+
+  it("loads each carrier at the sites its artifact belongs to", () => {
+    expect(producerLoadFindings(loadSites())).toEqual([]);
+  });
+
+  it("reds a site that loads a carrier its artifact does not cover", () => {
+    const sites = loadSites();
+    const withExtraLoad = (site, line) =>
+      sites.map(([name, content]) => (name === site ? [name, `${content}\n\n${line}`] : [name, content]));
+    expect(
+      producerLoadFindings(
+        withExtraLoad("agents/scribe.md", `Load the \`${COMMENTS_GUIDANCE}\` skill before writing a comment`)
+      )
+    ).toEqual([`agents/scribe.md loads \`${COMMENTS_GUIDANCE}\`, which its artifact does not cover`]);
+    expect(
+      producerLoadFindings([["skills/example-guidance/SKILL.md", `Load the \`${COMMIT_MESSAGE_GUIDANCE}\` skill`]])
+    ).toEqual([
+      `skills/example-guidance/SKILL.md loads \`${COMMIT_MESSAGE_GUIDANCE}\`, which its artifact does not cover`,
+    ]);
+  });
+
+  it("reds a producer that drops a carrier its artifact needs", () => {
+    // The instruction writes the carrier name mid-sentence, so the strip removes
+    // the name itself: a load instruction left with an empty target names no
+    // carrier, which is the shape of a dropped load.
+    const withoutDocumentation = loadSites()
+      .filter(([site]) => site === "agents/artisan.md")
+      .map(([site, content]) => [site, content.split(DOCUMENTATION_GUIDANCE).join("")]);
+    expect(producerLoadFindings(withoutDocumentation)).toEqual([
+      `agents/artisan.md omits \`${DOCUMENTATION_GUIDANCE}\`, which its artifact needs`,
+    ]);
+  });
+
+  it("retires the shared bundle it replaced", () => {
+    expect(retiredGuidanceFindings(loadSites())).toEqual([]);
+  });
+
+  it("reds a surviving bundle directory or a lingering name", () => {
+    expect(retiredGuidanceFindings([], true)).toEqual([`skills/${RETIRED_GUIDANCE_SKILL} survives the retirement`]);
+    expect(
+      retiredGuidanceFindings([["agents/example.md", `Load the \`${RETIRED_GUIDANCE_SKILL}\` skill`]], false)
+    ).toEqual([`agents/example.md names the retired skill \`${RETIRED_GUIDANCE_SKILL}\``]);
   });
 });

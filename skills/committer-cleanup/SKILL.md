@@ -13,7 +13,7 @@ CLEANUP mode commits any remaining changes and pushes to the remote. This mode h
 
 Load this skill when dispatched in CLEANUP mode by the Overseer (Phase 11 — commit and push).
 
-Load the `comment-doc-commit-guidance` skill before writing a message; it carries the writing doctrine for comments, documentation, and commit messages, and the clause below states its commit-content rule.
+Load the `commit-message-guidance` skill before writing a message; it carries the subject form, the body contract, the language the message uses, and one worked exemplar, and the clause below states its commit-content rule.
 
 ## Commit Protocol
 

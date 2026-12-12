@@ -143,7 +143,7 @@ Durable project prose describes the artifact as it stands, so a reader learns th
 
 - **The document states the current behavior in its own words.** The reader learns the contract from the document, so the contract is what the document says.
 - **A durable reference anchors by content:** a heading, a symbol or function name, a file path, or an API name. Each of these survives a reorganization, a refactor, and a shift of a few lines.
-- **A line number belongs to the captured evidence cell** — the review or analysis row that observed the code — paired with its capture date. The row records a snapshot; the document carries the content anchor.
+- **A content anchor holds while the tree moves beneath it.** An insertion above a cited line shifts that coordinate onto different content, so the reference names the thing rather than a position in the tree and resolves after the move.
 - **A deviation rationale belongs in the decision record**, which states the context, the decision, and the consequence.
 - **A contract change belongs in the document that owns the contract.** The document named for the contract states the new contract in full, and its readers find the current behavior there.
 
@@ -154,7 +154,7 @@ Durable project prose describes the artifact as it stands, so a reader learns th
 
 ## Protocol
 
-1. Load the kd-system skill before creating any KD, and load the `comment-doc-commit-guidance` skill before writing documentation prose
+1. Load the kd-system skill before creating any KD, and load the `documentation-guidance` skill before writing documentation prose
 2. Read all KDs produced in the current lifecycle (INTENT, SPEC, PLAN, REVIEW, CHECKPOINT, etc.)
 3. Compose recurring patterns, insights, and decisions into COMPOSED KDs
 4. Identify knowledge gaps or stale documentation
