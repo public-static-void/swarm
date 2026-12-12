@@ -6607,3 +6607,211 @@ describe("fresh-clone integrity", () => {
     expect(sourceFactTokens(pkg, config, inspector)).toEqual(sourceFactTokens());
   });
 });
+
+// Writing guidance ships one carrier per artifact, so a role loads the rules for
+// the artifact it produces and reads them whole. Three properties hold that
+// shape: every load instruction resolves to a skill on disk, each carrier states
+// the facts its artifact needs, and the clauses shared across artifacts read
+// identically in each carrier. A renamed or deleted carrier reds at the
+// instruction that names it, a hollowed carrier reds at the fact it dropped, and
+// a drifted shared clause reds at the carrier that changed it.
+const CARRIER_FACTS = {
+  "code-comment-guidance": [
+    "chosen option",
+    "plausible alternative",
+    "deciding property",
+    "current design",
+    "non-trivial block",
+    "vocabulary of the domain",
+    "symbol",
+    "file path",
+    "API name",
+  ],
+  "documentation-guidance": [
+    "describes the artifact as it stands",
+    "current behavior",
+    "heading",
+    "symbol",
+    "file path",
+    "API name",
+    "deviation rationale",
+    "document that owns the contract",
+  ],
+  "commit-message-guidance": [
+    "<type>(<scope>): <imperative description>",
+    "72 characters",
+    "semantic effect",
+    "alternative",
+    "deciding property",
+    "process trace",
+  ],
+};
+
+// The load instruction that names a skill, in the form every producer line
+// carries. Case-insensitive because a role writes the instruction mid-sentence.
+const LOAD_INSTRUCTION = /load the `([a-z0-9-]+)` skill/gi;
+
+function loadTargets(content) {
+  return [...content.matchAll(LOAD_INSTRUCTION)].map((match) => match[1]);
+}
+
+function declaredSkillName(content) {
+  const match = content.match(/^name:\s*(\S+)\s*$/m);
+  return match === null ? "" : match[1];
+}
+
+// A carrier body, or the empty string when the carrier is absent: the assertions
+// below name the missing carrier rather than failing on a read error.
+function carrierText(name) {
+  const path = join(ROOT, "skills", name, "SKILL.md");
+  return existsSync(path) ? bodyRegion(readFileSync(path, "utf8").replace(/\r\n/g, "\n")) : "";
+}
+
+function carrierSites() {
+  return Object.keys(CARRIER_FACTS).map((name) => [name, carrierText(name)]);
+}
+
+// Every site that tells a role or a skill to load another skill: the role
+// definitions and the skill bodies a dispatch reads.
+function loadSites() {
+  const skills = readdirSync(join(ROOT, "skills"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .filter((name) => existsSync(join(ROOT, "skills", name, "SKILL.md")))
+    .map((name) => [`skills/${name}/SKILL.md`, readRoot(join("skills", name, "SKILL.md"))]);
+  return [...agentFiles().map((file) => [`agents/${file}`, readAgent(file)]), ...skills];
+}
+
+function defaultSkillLookup(target) {
+  const path = join(ROOT, "skills", target, "SKILL.md");
+  return existsSync(path) ? declaredSkillName(readFileSync(path, "utf8")) : null;
+}
+
+// One finding per instruction that names a skill the tree does not carry under
+// that name. `lookup` returns the declared frontmatter name, or null when no
+// directory carries the skill; the injected lookup in the offender case proves
+// the mismatch branch reds without a fixture file on disk.
+function loadResolutionFindings(sites, lookup = defaultSkillLookup) {
+  const findings = [];
+  for (const [site, content] of sites) {
+    for (const target of loadTargets(content)) {
+      const declared = lookup(target);
+      if (declared === null) findings.push(`${site} loads \`${target}\` and no skill directory carries it`);
+      else if (declared !== target)
+        findings.push(`${site} loads \`${target}\` and its frontmatter names \`${declared}\``);
+    }
+  }
+  return findings;
+}
+
+describe("guidance carriers by artifact", () => {
+  function headingRegion(content, startHeading, endHeading) {
+    const start = content.indexOf(startHeading);
+    if (start === -1) return "";
+    const end = content.indexOf(endHeading, start + startHeading.length);
+    return content.slice(start, end === -1 ? undefined : end);
+  }
+
+  function missingFacts(content, facts) {
+    return facts.filter((fact) => !content.includes(fact));
+  }
+
+  it("resolves every load instruction to a skill on disk", () => {
+    const sites = loadSites();
+    expect(
+      sites.flatMap(([, content]) => loadTargets(content)).length,
+      "the sweep must read the load instructions it pins"
+    ).toBeGreaterThan(0);
+    expect(loadResolutionFindings(sites)).toEqual([]);
+  });
+
+  it("reds a load instruction whose skill is missing or misnamed", () => {
+    expect(loadResolutionFindings([["agents/example.md", "Load the `absent-carrier` skill"]])).toEqual([
+      "agents/example.md loads `absent-carrier` and no skill directory carries it",
+    ]);
+    expect(
+      loadResolutionFindings(
+        [["agents/example.md", "Load the `documentation-guidance` skill"]],
+        () => "other-guidance"
+      )
+    ).toEqual(["agents/example.md loads `documentation-guidance` and its frontmatter names `other-guidance`"]);
+  });
+
+  it("states each carrier's required facts", () => {
+    for (const [name, facts] of Object.entries(CARRIER_FACTS)) {
+      const body = carrierText(name);
+      expect(body, `${name} exists with a body`).not.toBe("");
+      expect(missingFacts(body, facts), `${name} states its artifact's facts`).toEqual([]);
+      expect(body.split("**Exemplar:**").length - 1, `${name} carries one worked exemplar`).toBe(1);
+    }
+  });
+
+  it("reds a carrier hollowed of one required fact", () => {
+    // One fact at a time, so a red run names the fact the carrier lost.
+    for (const [name, facts] of Object.entries(CARRIER_FACTS)) {
+      const body = carrierText(name);
+      for (const fact of facts) {
+        expect(missingFacts(body.split(fact).join(""), [fact]), `${name} reds without "${fact}"`).toEqual([fact]);
+      }
+    }
+  });
+
+  // The clauses every carrier states the same way: the three-part definition of
+  // the why referent and the three language rules that hold across artifacts.
+  // The language rule that scopes its detection target per artifact stays out.
+  function sharedClauses(content) {
+    const referent = headingRegion(content, '## The "Why" Referent', "\n## ");
+    const language = headingRegion(content, "## Technical Language", "\n## ");
+    return {
+      definition: referent
+        .split("\n")
+        .filter((line) => /^\| (Chosen option|Plausible alternative|Deciding property) \|/.test(line)),
+      language: language.split("\n").filter((line) => /^[234]\. /.test(line)),
+    };
+  }
+
+  function sharedClauseDrift(carriers) {
+    const [[firstName, firstBody], ...rest] = carriers;
+    const reference = sharedClauses(firstBody);
+    const findings = [];
+    for (const key of ["definition", "language"]) {
+      if (reference[key].length !== 3)
+        findings.push(`${firstName} states ${reference[key].length} of 3 shared ${key} clauses`);
+    }
+    for (const [name, body] of rest) {
+      const block = sharedClauses(body);
+      for (const key of ["definition", "language"]) {
+        if (block[key].length !== reference[key].length) {
+          findings.push(`${name} states ${block[key].length} shared ${key} clauses against ${reference[key].length}`);
+          continue;
+        }
+        reference[key].forEach((line, index) => {
+          if (block[key][index] !== line) findings.push(`${name} drifts on the shared ${key} clause: ${line}`);
+        });
+      }
+    }
+    return findings;
+  }
+
+  it("states the shared clauses identically across the carriers", () => {
+    expect(sharedClauseDrift(carrierSites())).toEqual([]);
+  });
+
+  it("reds a carrier stripped of a shared clause or drifted from one", () => {
+    const carriers = carrierSites();
+    const withoutLanguageRule = (body) =>
+      body
+        .split("\n")
+        .filter((line) => !/^3\. /.test(line))
+        .join("\n");
+    const withoutDefinitionRow = (body) =>
+      body
+        .split("\n")
+        .filter((line) => !line.startsWith("| Plausible alternative |"))
+        .join("\n");
+    for (const mutate of [withoutLanguageRule, withoutDefinitionRow]) {
+      const mutated = carriers.map(([name, body], index) => [name, index === 1 ? mutate(body) : body]);
+      expect(sharedClauseDrift(mutated), "a removed shared clause must red").not.toEqual([]);
+    }
+  });
+});
