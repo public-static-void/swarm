@@ -2755,12 +2755,15 @@ describe("rule layers state their rules self-containedly", () => {
     "10. **Code Quality Check**",
     "\n### Dispatching Committer"
   );
-  const reviewDocumentation = headingRegion(reviewSkill, "### Documentation", "\n### ");
+  // The comment standard is its own review criterion: a reviewer judging a
+  // comment reads the comment rule at the criterion named for the artifact it
+  // judges, so the documentation criterion carries the documentation facts alone.
+  const reviewComments = headingRegion(reviewSkill, "### Comments", "\n### ");
 
   it("states the alternative-and-property clause at the authored and reviewed sites", () => {
     for (const [site, region] of [
       ["agents/artisan.md Code Quality Check", artisanCodeQuality],
-      ["code-review-skill Documentation", reviewDocumentation],
+      ["code-review-skill Comments", reviewComments],
     ]) {
       expect(region, `${site} must carry the section`).not.toBe("");
       expect(missingFacts(region, ALTERNATIVE_PROPERTY_FACTS), `${site} states the clause whole`).toEqual([]);
@@ -2777,7 +2780,7 @@ describe("rule layers state their rules self-containedly", () => {
     // so the three-part list is what this pin rests on.
     for (const stripped of [
       artisanCodeQuality.split("plausible alternative").join(""),
-      reviewDocumentation.split("plausible alternative").join(""),
+      reviewComments.split("plausible alternative").join(""),
     ]) {
       expect(missingFacts(stripped, ALTERNATIVE_PROPERTY_FACTS)).toEqual(["plausible alternative"]);
     }
@@ -2815,7 +2818,10 @@ describe("rule layers state their rules self-containedly", () => {
 
   // Every evidence site states the captured cell with its date. The comment
   // format is the site whose cell is the line example itself, so it states the
-  // date without restating the anchor taxonomy the joined prose carries.
+  // date without restating the anchor taxonomy the joined prose carries. The
+  // documentation criterion holds the anchor alone, so it left this set for the
+  // durable-anchor set below: the reader of a review criterion judges a document
+  // against the tree it moves with.
   const CAPTURED_CELL_SITES = [
     ["agents/analyzer.md Protocol step 4", analyzerProtocol],
     ["agents/analyzer.md Principles", analyzerPrinciples],
@@ -2825,10 +2831,15 @@ describe("rule layers state their rules self-containedly", () => {
     ["agents/inspector.md Constraints", inspectorConstraints],
     ["verification-gates Gate Protocol", gatesProtocol],
     ["template-review Review Findings", reviewFindingsIntro],
-    ["code-review-skill Documentation", reviewDocumentationSite],
     ["code-review-skill Structured Review Comment Format", reviewCommentFormat],
   ];
-  const CONTENT_ANCHOR_SITES = CAPTURED_CELL_SITES.filter(([, region]) => region !== reviewCommentFormat);
+  // The anchor rule holds at every fixed-snapshot site whose claim reads as
+  // durable, and the documentation criterion is held here explicitly: it states
+  // the anchor and nothing else, so it is in this set and out of the cell set.
+  const CONTENT_ANCHOR_SITES = [
+    ...CAPTURED_CELL_SITES.filter(([, region]) => region !== reviewCommentFormat),
+    ["code-review-skill Documentation", reviewDocumentationSite],
+  ];
 
   it("states the captured evidence cell with its capture date at every evidence site", () => {
     for (const [site, region] of CAPTURED_CELL_SITES) {
@@ -6909,5 +6920,137 @@ describe("guidance carriers by artifact", () => {
     expect(
       retiredGuidanceFindings([["agents/example.md", `Load the \`${RETIRED_GUIDANCE_SKILL}\` skill`]], false)
     ).toEqual([`agents/example.md names the retired skill \`${RETIRED_GUIDANCE_SKILL}\``]);
+  });
+});
+
+// A line citation belongs to a process record: the finding states the position
+// the observer read, with the date it read it, because the record is read
+// against the snapshot it observed. Durable text is read against a tree that
+// moves under it, so its reference names a heading, a symbol, a file path, or an
+// API name. Three properties hold that split where the writer and the reviewer
+// each stand: no durable site carries the evidence cell, the documentation sites
+// state the anchor taxonomy, and the reviewer judges against the facts the
+// writer was told to produce.
+describe("moving-tree guidance sites", () => {
+  function headingRegion(content, startHeading, endHeading) {
+    const start = content.indexOf(startHeading);
+    if (start === -1) return "";
+    const end = content.indexOf(endHeading, start + startHeading.length);
+    return content.slice(start, end === -1 ? undefined : end);
+  }
+
+  function missingFacts(content, facts) {
+    return facts.filter((fact) => !content.includes(fact));
+  }
+
+  function presentFacts(content, facts) {
+    return facts.filter((fact) => content.includes(fact));
+  }
+
+  const CAPTURED_CELL_FACTS = ["captured evidence", "capture date"];
+  const COMMENT_FACTS = ["chosen option", "plausible alternative", "deciding property", "current design"];
+  const ANCHOR_FACTS = ["heading", "symbol", "API name"];
+
+  const reviewSkillText = readRoot(join("skills", "code-review-skill", "SKILL.md"));
+  const scribeDurableDocumentation = headingRegion(readAgent("scribe.md"), "### Durable Documentation", "\n## Identity");
+  const artisanCommentCheck = headingRegion(
+    readAgent("artisan.md"),
+    "10. **Code Quality Check**",
+    "\n### Dispatching Committer"
+  );
+  const inspectorCommentStep = headingRegion(
+    readAgent("inspector.md"),
+    "4. **Scan modified files for code quality issues**",
+    "\n5. Categorize"
+  );
+  const reviewDocumentationCriterion = headingRegion(reviewSkillText, "### Documentation", "\n### ");
+  const reviewCommentsCriterion = headingRegion(reviewSkillText, "### Comments", "\n### ");
+
+  // Every site whose reader holds the current tree: the three carriers, the
+  // documentation rule the Scribe applies, the documentation criterion the
+  // reviewer applies, and the comment check the Artisan applies in the file.
+  const MOVING_TREE_SITES = [
+    ["code-comment-guidance carrier", carrierText(COMMENTS_GUIDANCE)],
+    ["documentation-guidance carrier", carrierText(DOCUMENTATION_GUIDANCE)],
+    ["commit-message-guidance carrier", carrierText(COMMIT_MESSAGE_GUIDANCE)],
+    ["agents/scribe.md Durable Documentation", scribeDurableDocumentation],
+    ["code-review-skill Documentation", reviewDocumentationCriterion],
+    ["agents/artisan.md Code Quality Check", artisanCommentCheck],
+  ];
+
+  const ANCHOR_SITES = [
+    ["documentation-guidance carrier", carrierText(DOCUMENTATION_GUIDANCE)],
+    ["agents/scribe.md Durable Documentation", scribeDurableDocumentation],
+    ["code-review-skill Documentation", reviewDocumentationCriterion],
+  ];
+
+  const COMMENT_STANDARD_SITES = [
+    ["code-comment-guidance carrier", carrierText(COMMENTS_GUIDANCE)],
+    ["agents/artisan.md Code Quality Check", artisanCommentCheck],
+    ["code-review-skill Comments", reviewCommentsCriterion],
+    ["agents/inspector.md Standard Protocol step 4", inspectorCommentStep],
+  ];
+
+  it("keeps the process-record evidence cell out of durable guidance", () => {
+    for (const [site, region] of MOVING_TREE_SITES) {
+      expect(region, `${site} must carry the section`).not.toBe("");
+      expect(presentFacts(region, CAPTURED_CELL_FACTS), `${site} resolves durable text by content`).toEqual([]);
+    }
+  });
+
+  it("names the durable site that reintroduces the evidence cell", () => {
+    // Injected offender: the sentence the durable sites used to carry, appended
+    // to each in turn, so the finding names the site that took the cell back.
+    for (const [site, region] of MOVING_TREE_SITES) {
+      const offender = `${region}\nThe finding records file:line in the captured evidence cell with its capture date.\n`;
+      expect(presentFacts(offender, CAPTURED_CELL_FACTS), `${site} reds on a reintroduced cell`).toEqual(
+        CAPTURED_CELL_FACTS
+      );
+    }
+  });
+
+  it("states the content anchor at every documentation site", () => {
+    for (const [site, region] of ANCHOR_SITES) {
+      expect(region, `${site} must carry the section`).not.toBe("");
+      expect(missingFacts(region, ANCHOR_FACTS), `${site} states the anchor taxonomy`).toEqual([]);
+    }
+  });
+
+  it("reds a documentation site stripped of the anchor taxonomy", () => {
+    // One taxonomy fact at a time, so a red run names the fact the site lost.
+    for (const fact of ANCHOR_FACTS) {
+      for (const [site, region] of ANCHOR_SITES) {
+        const stripped = region.split(fact).join("");
+        expect(missingFacts(stripped, [fact]), `${site} reds without "${fact}"`).toEqual([fact]);
+      }
+    }
+  });
+
+  it("states one comment standard at the writer and reviewer sites", () => {
+    for (const [site, region] of COMMENT_STANDARD_SITES) {
+      expect(region, `${site} must carry the section`).not.toBe("");
+      expect(missingFacts(region, COMMENT_FACTS), `${site} carries the comment standard`).toEqual([]);
+    }
+    // The reviewer reads the anchor rule the documentation writer is told to
+    // produce: the criterion states the facts the carrier states, so a
+    // documented reference and a reviewed one resolve the same way.
+    const carrierAnchorFacts = ANCHOR_FACTS.filter((fact) => carrierText(DOCUMENTATION_GUIDANCE).includes(fact));
+    expect(
+      missingFacts(reviewDocumentationCriterion, carrierAnchorFacts),
+      "code-review-skill Documentation states the anchor facts the carrier states"
+    ).toEqual([]);
+  });
+
+  it("names the reviewer site that judges a different comment standard", () => {
+    // Injected offender: the alternative dropped in favour of an outcome label,
+    // which leaves a believable comment rule that no longer matches the writer's.
+    for (const [site, region] of COMMENT_STANDARD_SITES) {
+      const drifted = region.split("plausible alternative").join("expected outcome");
+      expect(missingFacts(drifted, COMMENT_FACTS), `${site} reds when its standard drifts`).toEqual([
+        "plausible alternative",
+      ]);
+    }
+    const strippedDocumentation = reviewDocumentationCriterion.split("API name").join("");
+    expect(missingFacts(strippedDocumentation, ANCHOR_FACTS), "a dropped anchor fact reds").toEqual(["API name"]);
   });
 });

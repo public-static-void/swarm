@@ -54,12 +54,15 @@ Covers systematic code review processes including review criteria evaluation, V-
 - [ ] V-Model traceability: every change links to a requirement, story, or bug report
 - [ ] Test names describe the behavior under test
 
+### Comments
+
+- [ ] Non-trivial logic carries an inline comment that names the chosen option, the plausible alternative, and the deciding property — correctness, exactness, cost, or compatibility — and describes the current design, with the edit history in version control; the code states its mechanics through its names
+
 ### Documentation
 
 - [ ] Public API changes documented in API specification or OpenAPI/Swagger definitions
 - [ ] Configuration changes documented with defaults, valid values, and effects
-- [ ] Non-trivial logic carries an inline comment that names the chosen option, the plausible alternative, and the deciding property — correctness, exactness, cost, or compatibility — and describes the current design, with the edit history in version control; the code states its mechanics through its names
-- [ ] Documentation references the artifact by content — a heading, a symbol, a path, or an API name — while a line sits in the captured evidence cell with its capture date, the record of the moment it was observed
+- [ ] Documentation references the artifact by content — a heading, a symbol, a file path, or an API name — because a content anchor survives an insertion, a deletion, a move, and a rename inside the tree, and the reference names the thing rather than a position in it
 - [ ] Breaking changes include migration guide or deprecation notice
 
 ### Instruction Framing
