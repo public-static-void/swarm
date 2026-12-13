@@ -6929,8 +6929,8 @@ describe("guidance carriers by artifact", () => {
 // moves under it, so its reference names a heading, a symbol, a file path, or an
 // API name. Three properties hold that split where the writer and the reviewer
 // each stand: no durable site carries the evidence cell, the documentation sites
-// state the anchor taxonomy, and the reviewer judges against the facts the
-// writer was told to produce.
+// state the anchor taxonomy, and the facts the writer is told to produce are the
+// facts every writer-side and reviewer-side site states.
 describe("moving-tree guidance sites", () => {
   function headingRegion(content, startHeading, endHeading) {
     const start = content.indexOf(startHeading);
@@ -7026,22 +7026,32 @@ describe("moving-tree guidance sites", () => {
     }
   });
 
-  it("states one comment standard at the writer and reviewer sites", () => {
+  // The anchor facts a site states, reported as a finding that names the site
+  // and the fact it dropped. The agreement assertions below run this over each
+  // operand, so a writer-side drift reds exactly as a reviewer-side one does.
+  function anchorAgreementFindings(sites) {
+    const findings = [];
+    for (const [site, region] of sites) {
+      for (const fact of ANCHOR_FACTS) {
+        if (!region.includes(fact)) findings.push(`${site} omits the anchor fact "${fact}"`);
+      }
+    }
+    return findings;
+  }
+
+  it("states one comment standard and one anchor standard at the writer and reviewer sites", () => {
     for (const [site, region] of COMMENT_STANDARD_SITES) {
       expect(region, `${site} must carry the section`).not.toBe("");
       expect(missingFacts(region, COMMENT_FACTS), `${site} carries the comment standard`).toEqual([]);
     }
-    // The reviewer reads the anchor rule the documentation writer is told to
-    // produce: the criterion states the facts the carrier states, so a
-    // documented reference and a reviewed one resolve the same way.
-    const carrierAnchorFacts = ANCHOR_FACTS.filter((fact) => carrierText(DOCUMENTATION_GUIDANCE).includes(fact));
-    expect(
-      missingFacts(reviewDocumentationCriterion, carrierAnchorFacts),
-      "code-review-skill Documentation states the anchor facts the carrier states"
-    ).toEqual([]);
+    // The anchor rule binds the same three operands at both ends of the review:
+    // the documentation carrier, the Scribe's documentation rule, and the
+    // reviewer's criterion state one fact set, so a documented reference, a
+    // composed document, and a reviewed one all resolve the same way.
+    expect(anchorAgreementFindings(ANCHOR_SITES)).toEqual([]);
   });
 
-  it("names the reviewer site that judges a different comment standard", () => {
+  it("names each site that judges a different standard than its counterpart", () => {
     // Injected offender: the alternative dropped in favour of an outcome label,
     // which leaves a believable comment rule that no longer matches the writer's.
     for (const [site, region] of COMMENT_STANDARD_SITES) {
@@ -7050,7 +7060,17 @@ describe("moving-tree guidance sites", () => {
         "plausible alternative",
       ]);
     }
-    const strippedDocumentation = reviewDocumentationCriterion.split("API name").join("");
-    expect(missingFacts(strippedDocumentation, ANCHOR_FACTS), "a dropped anchor fact reds").toEqual(["API name"]);
+    // One operand at a time and one fact at a time: the documentation carrier,
+    // the Scribe rule, and the reviewer criterion each lose an anchor term in
+    // turn, so a writer-side drift reds the agreement as surely as a
+    // reviewer-side one, and the finding names the site that drifted.
+    for (const [site, region] of ANCHOR_SITES) {
+      for (const fact of ANCHOR_FACTS) {
+        const stripped = region.split(fact).join("");
+        expect(anchorAgreementFindings([[site, stripped]]), `${site} reds without "${fact}"`).toEqual([
+          `${site} omits the anchor fact "${fact}"`,
+        ]);
+      }
+    }
   });
 });
