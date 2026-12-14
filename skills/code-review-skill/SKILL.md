@@ -56,13 +56,13 @@ Covers systematic code review processes including review criteria evaluation, V-
 
 ### Comments
 
-- [ ] Non-trivial logic carries an inline comment that names the chosen option, the plausible alternative, and the deciding property — correctness, exactness, cost, or compatibility — and describes the current design, with the edit history in version control; the code states its mechanics through its names
+- [ ] The comment on a non-trivial block states the chosen option, the plausible alternative, and the deciding property — correctness, exactness, cost, or compatibility — and describes the current design, with the edit history in version control; the code states its mechanics through its names
 
 ### Documentation
 
 - [ ] Public API changes documented in API specification or OpenAPI/Swagger definitions
 - [ ] Configuration changes documented with defaults, valid values, and effects
-- [ ] Documentation references the artifact by content — a heading, a symbol, a file path, or an API name — because a content anchor survives an insertion, a deletion, a move, and a rename inside the tree, and the reference names the thing rather than a position in it
+- [ ] A change that carries documentation is judged by its references: each names a heading, a symbol, a file path, or an API name — because a content anchor survives an insertion, a deletion, a move, and a rename inside the tree, and the reference names the thing rather than a position in it
 - [ ] Breaking changes include migration guide or deprecation notice
 
 ### Instruction Framing

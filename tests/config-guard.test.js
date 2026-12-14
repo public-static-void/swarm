@@ -2742,48 +2742,28 @@ describe("rule layers state their rules self-containedly", () => {
     expect("Every behavioral instruction states the expected action directly").not.toContain("reviewed change");
   });
 
-  // A request to explain why asks for the choice the solution encodes. Two
-  // layers meet that request: the implementation role at the moment it writes a
-  // comment, and the review criterion at the moment it judges one. Both state
-  // the three parts in the same vocabulary, whole, where their own reader
-  // stands — a review that defines "why" differently from the writing rule
-  // approves the comment the writer was told to produce, or rejects it.
+  // A request to explain why asks for the choice the solution encodes. The
+  // criterion judges the produced comment in the carrier's own vocabulary, so
+  // the reviewer approves what the writer's rule produced; a role-body copy of
+  // the clause is the duplication this pin no longer holds.
   const ALTERNATIVE_PROPERTY_FACTS = ["chosen option", "plausible alternative", "deciding property"];
 
-  const artisanCodeQuality = headingRegion(
-    readAgent("artisan.md"),
-    "10. **Code Quality Check**",
-    "\n### Dispatching Committer"
-  );
-  // The comment standard is its own review criterion: a reviewer judging a
-  // comment reads the comment rule at the criterion named for the artifact it
-  // judges, so the documentation criterion carries the documentation facts alone.
+  // The criterion is named for the artifact it judges, so a reviewer reading the
+  // comment section finds the comment standard there and the documentation facts
+  // in the documentation section beside it.
   const reviewComments = headingRegion(reviewSkill, "### Comments", "\n### ");
 
-  it("states the alternative-and-property clause at the authored and reviewed sites", () => {
-    for (const [site, region] of [
-      ["agents/artisan.md Code Quality Check", artisanCodeQuality],
-      ["code-review-skill Comments", reviewComments],
-    ]) {
-      expect(region, `${site} must carry the section`).not.toBe("");
-      expect(missingFacts(region, ALTERNATIVE_PROPERTY_FACTS), `${site} states the clause whole`).toEqual([]);
-    }
-    // The same split of the two adjacent referents: the comment describes the
-    // current design, and the edit history lives in version control.
-    expect(artisanCodeQuality).toContain("current design");
-    expect(artisanCodeQuality).toContain("edit history");
+  it("states the alternative-and-property clause at the reviewed site", () => {
+    expect(reviewComments, "code-review-skill Comments must carry the section").not.toBe("");
+    expect(missingFacts(reviewComments, ALTERNATIVE_PROPERTY_FACTS), "the criterion states the clause whole").toEqual([]);
   });
 
-  it("fails a site stripped of the clause", () => {
-    // Injected offender: the wording each site used to carry — "rationale (why)"
-    // and a bare "WHY" label — satisfies a check that asks for the word alone,
-    // so the three-part list is what this pin rests on.
-    for (const stripped of [
-      artisanCodeQuality.split("plausible alternative").join(""),
-      reviewComments.split("plausible alternative").join(""),
-    ]) {
-      expect(missingFacts(stripped, ALTERNATIVE_PROPERTY_FACTS)).toEqual(["plausible alternative"]);
-    }
+  it("fails the criterion stripped of the clause", () => {
+    // Injected offender: the wording the criterion used to carry — "rationale
+    // (why)" and a bare "WHY" label — satisfies a check that asks for the word
+    // alone, so the three-part list is what this pin rests on.
+    const stripped = reviewComments.split("plausible alternative").join("");
+    expect(missingFacts(stripped, ALTERNATIVE_PROPERTY_FACTS)).toEqual(["plausible alternative"]);
   });
 
   // Process documentation is read against the revision the lifecycle pins, so it
@@ -6961,13 +6941,14 @@ describe("guidance carriers by artifact", () => {
 });
 
 // A line citation belongs to a process record: the finding states the position
-// the observer read, with the date it read it, because the record is read
-// against the snapshot it observed. Durable text is read against a tree that
-// moves under it, so its reference names a heading, a symbol, a file path, or an
-// API name. Three properties hold that split where the writer and the reviewer
-// each stand: no durable site carries the evidence cell, the documentation sites
-// state the anchor taxonomy, and the facts the writer is told to produce are the
-// facts every writer-side and reviewer-side site states.
+// the observer read beside the actual and the expected state, because the record
+// is read against the revision the lifecycle pins. Durable text is read against
+// a tree that moves under it, so its reference names a heading, a symbol, a file
+// path, or an API name. Three properties hold that split where the writer and
+// the reviewer each stand: no durable site carries the dated cell or demonstrates
+// a line coordinate, the documentation carrier and its criterion state the
+// anchor taxonomy, and the comment standard reads the same at the carrier and
+// the criterion that judges a comment.
 describe("moving-tree guidance sites", () => {
   function headingRegion(content, startHeading, endHeading) {
     const start = content.indexOf(startHeading);
@@ -6995,37 +6976,31 @@ describe("moving-tree guidance sites", () => {
     "10. **Code Quality Check**",
     "\n### Dispatching Committer"
   );
-  const inspectorCommentStep = headingRegion(
-    readAgent("inspector.md"),
-    "4. **Scan modified files for code quality issues**",
-    "\n5. Categorize"
-  );
   const reviewDocumentationCriterion = headingRegion(reviewSkillText, "### Documentation", "\n### ");
   const reviewCommentsCriterion = headingRegion(reviewSkillText, "### Comments", "\n### ");
 
   // Every site whose reader holds the current tree: the three carriers, the
-  // documentation rule the Scribe applies, the documentation criterion the
-  // reviewer applies, and the comment check the Artisan applies in the file.
+  // documentation rule the Scribe applies, and both review criteria. A reference
+  // that resolves by content in the carrier resolves the same way where the role
+  // and the reviewer apply it.
   const MOVING_TREE_SITES = [
     ["code-comment-guidance carrier", carrierText(COMMENTS_GUIDANCE)],
     ["documentation-guidance carrier", carrierText(DOCUMENTATION_GUIDANCE)],
     ["commit-message-guidance carrier", carrierText(COMMIT_MESSAGE_GUIDANCE)],
     ["agents/scribe.md Durable Documentation", scribeDurableDocumentation],
     ["code-review-skill Documentation", reviewDocumentationCriterion],
+    ["code-review-skill Comments", reviewCommentsCriterion],
     ["agents/artisan.md Code Quality Check", artisanCommentCheck],
   ];
 
   const ANCHOR_SITES = [
     ["documentation-guidance carrier", carrierText(DOCUMENTATION_GUIDANCE)],
-    ["agents/scribe.md Durable Documentation", scribeDurableDocumentation],
     ["code-review-skill Documentation", reviewDocumentationCriterion],
   ];
 
   const COMMENT_STANDARD_SITES = [
     ["code-comment-guidance carrier", carrierText(COMMENTS_GUIDANCE)],
-    ["agents/artisan.md Code Quality Check", artisanCommentCheck],
     ["code-review-skill Comments", reviewCommentsCriterion],
-    ["agents/inspector.md Standard Protocol step 4", inspectorCommentStep],
   ];
 
   it("keeps the process-record evidence cell out of durable guidance", () => {
@@ -7043,6 +7018,39 @@ describe("moving-tree guidance sites", () => {
       expect(presentFacts(offender, CAPTURED_CELL_FACTS), `${site} reds on a reintroduced cell`).toEqual(
         CAPTURED_CELL_FACTS
       );
+    }
+  });
+
+  // A durable reference names the thing rather than a position in the tree. Each
+  // pattern matches a demonstrated coordinate — a value a reader could copy out
+  // of the text — so the rationale that names a line number as the form it
+  // avoids keeps its place while a real example reds.
+  const POSITIONAL_CITATION_FACTS = [
+    { token: "path with line", pattern: /\b[\w./-]+\.\w+:\d+\b/ },
+    { token: "Line <number>", pattern: /\bLine \d+\b/ },
+    { token: "Line <n>", pattern: /\bLine <[^>]*>/ },
+    { token: "path:line", pattern: /\bpath:line\b/ },
+  ];
+
+  function positionalCitationFacts(content) {
+    return POSITIONAL_CITATION_FACTS.filter((fact) => fact.pattern.test(content)).map((fact) => fact.token);
+  }
+
+  it("keeps a demonstrated line coordinate out of durable guidance", () => {
+    for (const [site, region] of MOVING_TREE_SITES) {
+      expect(region, `${site} must carry the section`).not.toBe("");
+      expect(positionalCitationFacts(region), `${site} anchors durable text by content`).toEqual([]);
+    }
+  });
+
+  it("names the durable site that demonstrates a line coordinate", () => {
+    // One rendered coordinate, appended to each site in turn, so the finding
+    // names the site a reader could copy a position out of.
+    for (const [site, region] of MOVING_TREE_SITES) {
+      const offender = `${region}\nThe review comment cites src/services/order.ts:45 beside the change.\n`;
+      expect(positionalCitationFacts(offender), `${site} reds on a demonstrated coordinate`).toEqual([
+        "path with line",
+      ]);
     }
   });
 
@@ -7081,10 +7089,9 @@ describe("moving-tree guidance sites", () => {
       expect(region, `${site} must carry the section`).not.toBe("");
       expect(missingFacts(region, COMMENT_FACTS), `${site} carries the comment standard`).toEqual([]);
     }
-    // The anchor rule binds the same three operands at both ends of the review:
-    // the documentation carrier, the Scribe's documentation rule, and the
-    // reviewer's criterion state one fact set, so a documented reference, a
-    // composed document, and a reviewed one all resolve the same way.
+    // The anchor rule binds the same two operands at both ends of the review:
+    // the documentation carrier and the reviewer's criterion state one fact set,
+    // so a documented reference and a reviewed one resolve the same way.
     expect(anchorAgreementFindings(ANCHOR_SITES)).toEqual([]);
   });
 
@@ -7097,10 +7104,10 @@ describe("moving-tree guidance sites", () => {
         "plausible alternative",
       ]);
     }
-    // One operand at a time and one fact at a time: the documentation carrier,
-    // the Scribe rule, and the reviewer criterion each lose an anchor term in
-    // turn, so a writer-side drift reds the agreement as surely as a
-    // reviewer-side one, and the finding names the site that drifted.
+    // One operand at a time and one fact at a time: the documentation carrier
+    // and the reviewer criterion each lose an anchor term in turn, so a
+    // writer-side drift reds the agreement as surely as a reviewer-side one, and
+    // the finding names the site that drifted.
     for (const [site, region] of ANCHOR_SITES) {
       for (const fact of ANCHOR_FACTS) {
         const stripped = region.split(fact).join("");
