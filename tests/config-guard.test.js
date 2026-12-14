@@ -3391,6 +3391,17 @@ describe("verification verb routing", () => {
 // trio names the dispatch contract, and the tone pair names the phrasing
 // contract. Store-number close references stay out so a title-cited issue
 // can never resolve to an unrelated store record.
+// The Entry Point's first act follows the message it reads: a task specification
+// initializes the lifecycle, while a critique addresses work the current phase has
+// already produced and holds that phase open for amendment. The two facts below are
+// the conduct rule's operative words, so the pin reads the region by heading and
+// reds when either is hollowed out rather than when the surrounding wording moves.
+const ENTRY_POINT_CONDUCT_FACTS = ["review-in-progress", "open for amendment"];
+
+function missingEntryPointConductFacts(region) {
+  return ENTRY_POINT_CONDUCT_FACTS.filter((fact) => !region.includes(fact));
+}
+
 describe("overseer dispatch-discipline anchors", () => {
   it("carries the fault-recovery anchors", () => {
     const overseer = readAgent("overseer.md");
@@ -3409,6 +3420,18 @@ describe("overseer dispatch-discipline anchors", () => {
     const overseer = readAgent("overseer.md");
     expect(overseer).not.toContain("swarm/11");
     expect(overseer).not.toContain("swarm/12");
+  });
+
+  it("holds a critique open for amendment instead of opening a lifecycle", () => {
+    const entryPoint = sectionBetween(readAgent("overseer.md"), "### Entry Point", "### Status Surface");
+    expect(entryPoint, "overseer.md must carry the Entry Point section").not.toBe("");
+    expect(missingEntryPointConductFacts(entryPoint), "the Entry Point states the critique conduct").toEqual([]);
+    // Either fact carries the rule on its own, so a region hollowed of one is read
+    // as the conduct rule's absence and the report names the word that left.
+    for (const fact of ENTRY_POINT_CONDUCT_FACTS) {
+      const hollowed = entryPoint.replace(fact, "");
+      expect(missingEntryPointConductFacts(hollowed), `a region hollowed of ${fact} reds`).toEqual([fact]);
+    }
   });
 });
 
