@@ -54,11 +54,15 @@ Covers systematic code review processes including review criteria evaluation, V-
 - [ ] V-Model traceability: every change links to a requirement, story, or bug report
 - [ ] Test names describe the behavior under test
 
+### Comments
+
+- [ ] The comment on a non-trivial block states the chosen option, the plausible alternative, and the deciding property — correctness, exactness, cost, or compatibility — and describes the current design, with the edit history in version control; the code states its mechanics through its names
+
 ### Documentation
 
 - [ ] Public API changes documented in API specification or OpenAPI/Swagger definitions
 - [ ] Configuration changes documented with defaults, valid values, and effects
-- [ ] Non-trivial logic has inline comments explaining the rationale (why); the code itself documents the mechanics (what)
+- [ ] A change that carries documentation is judged by its references: each names a heading, a symbol, a file path, or an API name — because a content anchor survives an insertion, a deletion, a move, and a rename inside the tree, and the reference names the thing rather than a position in it
 - [ ] Breaking changes include migration guide or deprecation notice
 
 ### Instruction Framing
@@ -76,7 +80,7 @@ Covers systematic code review processes including review criteria evaluation, V-
 
 ### Structured Review Comment Format
 
-Review comments follow a consistent format: location -> issue type -> description -> recommendation.
+Review comments follow a consistent format: location -> issue type -> description -> recommendation. The location is file:line beside the actual state and the expected state, and a recommendation that must keep resolving anchors by heading, symbol, path, or API name.
 
 ```
 📍 File: src/services/order.ts, Line 45

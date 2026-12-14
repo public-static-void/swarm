@@ -92,6 +92,10 @@ artifact and saw the defect — the traceability pass, the audit sweep or the pu
 check — so the owning phase knows which consumption found it. `Milestone` stays
 provenance: the gate reads `reopen_target`.
 
+The finding's `File` field carries file:line beside the actual state and the
+expected state. A reference the repair keeps resolving anchors by heading, symbol,
+path, or API name, so it reads the same after the code moves.
+
 ### F001: {{finding title}}
 
 - **Requirement**: {{R001}}

@@ -2741,6 +2741,223 @@ describe("rule layers state their rules self-containedly", () => {
     expect(roleNamePattern().test(roleBound), "a role name must red").toBe(true);
     expect("Every behavioral instruction states the expected action directly").not.toContain("reviewed change");
   });
+
+  // A request to explain why asks for the choice the solution encodes. The
+  // criterion judges the produced comment in the carrier's own vocabulary, so
+  // the reviewer approves what the writer's rule produced; a role-body copy of
+  // the clause is the duplication this pin no longer holds.
+  const ALTERNATIVE_PROPERTY_FACTS = ["chosen option", "plausible alternative", "deciding property"];
+
+  // The criterion is named for the artifact it judges, so a reviewer reading the
+  // comment section finds the comment standard there and the documentation facts
+  // in the documentation section beside it.
+  const reviewComments = headingRegion(reviewSkill, "### Comments", "\n### ");
+
+  it("states the alternative-and-property clause at the reviewed site", () => {
+    expect(reviewComments, "code-review-skill Comments must carry the section").not.toBe("");
+    expect(missingFacts(reviewComments, ALTERNATIVE_PROPERTY_FACTS), "the criterion states the clause whole").toEqual([]);
+  });
+
+  it("fails the criterion stripped of the clause", () => {
+    // Injected offender: the wording the criterion used to carry — "rationale
+    // (why)" and a bare "WHY" label — satisfies a check that asks for the word
+    // alone, so the three-part list is what this pin rests on.
+    const stripped = reviewComments.split("plausible alternative").join("");
+    expect(missingFacts(stripped, ALTERNATIVE_PROPERTY_FACTS)).toEqual(["plausible alternative"]);
+  });
+
+  // Process documentation is read against the revision the lifecycle pins, so it
+  // cites the location it observed as a plain file:line beside the actual and the
+  // expected state. The as-of is held once by the lifecycle identity — the KD
+  // filename's session and generation — so a per-finding capture date restates
+  // what the reader already holds; the date facts below are the drift this set
+  // reds on, matched by their own patterns so a site that regrows either form
+  // names the form it regrew.
+  const PROCESS_EVIDENCE_FACTS = ["file:line"];
+  const RETIRED_DATE_FACTS = [
+    { token: "capture date", pattern: /capture date/i },
+    { token: "captured evidence", pattern: /captured evidence/i },
+    { token: "captured <date>", pattern: /captured (?:\d{4}-\d{2}-\d{2}|\{\{YYYY-MM-DD\}\})/ },
+  ];
+  const CONTENT_ANCHOR_FACTS = ["heading", "symbol", "API name"];
+
+  function retiredDateFacts(content) {
+    return RETIRED_DATE_FACTS.filter((fact) => fact.pattern.test(content)).map((fact) => fact.token);
+  }
+
+  const analyzerAgent = readAgent("analyzer.md");
+  const inspectorAgent = readAgent("inspector.md");
+  const gatesSkill = readRoot(join("skills", "verification-gates", "SKILL.md"));
+  const reviewTemplateSkill = readRoot(join("skills", "template-review", "SKILL.md"));
+
+  const analyzerProtocol = headingRegion(analyzerAgent, "## Protocol", "## Principles");
+  const analyzerPrinciples = headingRegion(analyzerAgent, "## Principles", "## Constraints");
+  const inspectorCore = headingRegion(inspectorAgent, "## Core Responsibility", "## Identity");
+  const inspectorProtocol = headingRegion(inspectorAgent, "### Standard Protocol", "### Audit Protocol");
+  const inspectorPrinciples = headingRegion(inspectorAgent, "## Principles", "## Verdict Rules");
+  const inspectorConstraints = headingRegion(inspectorAgent, "## Constraints", "## Context Marker");
+  const gatesProtocol = headingRegion(gatesSkill, "## Gate Protocol", "### VERIFY Acceptance Proof");
+  const reviewFindingsIntro = headingRegion(reviewTemplateSkill, "## Review Findings", "### F001:");
+  const reviewFindingShape = headingRegion(reviewTemplateSkill, "### F001:", "### F002:");
+  const reviewDocumentationSite = headingRegion(reviewSkill, "### Documentation", "\n### ");
+  const reviewCommentFormat = headingRegion(
+    reviewSkill,
+    "### Structured Review Comment Format",
+    "\n### "
+  );
+
+  // Every process-evidence site states the file and the line it read. The comment
+  // format is the site whose cell is the line example itself, so it states the
+  // coordinate without restating the anchor taxonomy the joined prose carries. The
+  // documentation criterion holds the anchor alone, so it left this set for the
+  // durable-anchor set below: the reader of a review criterion judges a document
+  // against the tree it moves with.
+  const PROCESS_EVIDENCE_SITES = [
+    ["agents/analyzer.md Protocol step 4", analyzerProtocol],
+    ["agents/analyzer.md Principles", analyzerPrinciples],
+    ["agents/inspector.md Core Responsibility", inspectorCore],
+    ["agents/inspector.md Standard Protocol", inspectorProtocol],
+    ["agents/inspector.md Principles", inspectorPrinciples],
+    ["agents/inspector.md Constraints", inspectorConstraints],
+    ["verification-gates Gate Protocol", gatesProtocol],
+    ["template-review Review Findings", reviewFindingsIntro],
+    ["code-review-skill Structured Review Comment Format", reviewCommentFormat],
+  ];
+  // The anchor rule holds at every fixed-snapshot site whose claim reads as
+  // durable, and the documentation criterion is held here explicitly: it states
+  // the anchor and nothing else, so it is in this set and out of the evidence set.
+  const CONTENT_ANCHOR_SITES = [
+    ...PROCESS_EVIDENCE_SITES.filter(([, region]) => region !== reviewCommentFormat),
+    ["code-review-skill Documentation", reviewDocumentationSite],
+  ];
+
+  it("states the observed location as a plain file-and-line at every evidence site", () => {
+    for (const [site, region] of PROCESS_EVIDENCE_SITES) {
+      expect(region, `${site} must carry the section`).not.toBe("");
+      expect(missingFacts(region, PROCESS_EVIDENCE_FACTS), `${site} cites the file and the line it read`).toEqual([]);
+      expect(retiredDateFacts(region), `${site} carries no capture date`).toEqual([]);
+    }
+    // The rendered finding field is the shape a repair reads, so it carries the
+    // same file-and-line: a placeholder date there reds this assertion.
+    expect(reviewFindingShape, "the finding shape must carry File").toContain("**File**");
+    expect(reviewFindingShape, "the finding field carries the file and the line").toMatch(
+      /\*\*File\*\*: \{\{[^}]+\}\}:\{\{[^}]+\}\}/
+    );
+    expect(retiredDateFacts(reviewFindingShape), "the finding field carries no date").toEqual([]);
+  });
+
+  it("states the content anchor beside the observed location", () => {
+    for (const [site, region] of CONTENT_ANCHOR_SITES) {
+      expect(missingFacts(region, CONTENT_ANCHOR_FACTS), `${site} anchors durable prose by content`).toEqual([]);
+    }
+  });
+
+  it("keeps the mandatory finding-citation duty at both protocols", () => {
+    // The split moves the line into the evidence cell; the duty that a finding
+    // carries its evidence stays where it was stated.
+    expect(analyzerProtocol).toContain("Document every finding with evidence");
+    expect(inspectorCore).toContain("Document findings with evidence");
+    expect(inspectorConstraints).toContain("Evidence is mandatory for every finding");
+    expect(gatesProtocol).toContain("requirement code and plan-step code");
+  });
+
+  it("reds an evidence site into which a capture date is reintroduced", () => {
+    // Each site takes the injection on its own, so a report names the site that
+    // regrew a date rather than the whole sweep. The injection is the retired
+    // construct whole, so a prose reintroduction and a rendered date both red.
+    for (const [site, region] of PROCESS_EVIDENCE_SITES) {
+      const offender = `${region} (captured evidence cell with its capture date, captured 2026-12-14)`;
+      expect(retiredDateFacts(offender), `${site} reds on a reintroduced capture date`).toEqual([
+        "capture date",
+        "captured evidence",
+        "captured <date>",
+      ]);
+    }
+  });
+
+  // A commit message carries its subject and the design decision the commit
+  // lands. One dispatch loads one committer mode skill, so each mode states the
+  // content rule whole at the step that writes the message and again in the
+  // convention it applies: a rule left in a neighbouring mode strands the
+  // committer that loaded this one. The body states the semantic effect, a
+  // non-obvious approach names the alternative and the deciding property, and
+  // the process trace stays in the KDs that hold the record of the work.
+  const COMMIT_CONTENT_FACTS = [
+    "<type>(<scope>): <imperative description>",
+    "72 characters",
+    "semantic effect",
+    "alternative",
+    "deciding property",
+  ];
+
+  const checkpointSkill = readRoot(join("skills", "committer-checkpoint", "SKILL.md"));
+  const cleanupSkill = readRoot(join("skills", "committer-cleanup", "SKILL.md"));
+  const checkpointProtocol = headingRegion(
+    checkpointSkill,
+    "## Protocol",
+    "\n## Semantic Commit Convention"
+  );
+  const checkpointConvention = headingRegion(
+    checkpointSkill,
+    "## Semantic Commit Convention",
+    "\n## Exit"
+  );
+  const cleanupProtocol = headingRegion(cleanupSkill, "## Commit Protocol", "\n## Post-Commit Verification");
+  const committerContentPrinciples = headingRegion(
+    readAgent("committer.md"),
+    "## Principles",
+    "\n## Constraints"
+  );
+
+  const COMMIT_CONTENT_SITES = [
+    ["committer-checkpoint Protocol", checkpointProtocol],
+    ["committer-checkpoint Semantic Commit Convention", checkpointConvention],
+    ["committer-cleanup Commit Protocol", cleanupProtocol],
+    ["committer-cleanup Semantic Commit Convention", cleanupConvention],
+    ["committer.md Principles", committerContentPrinciples],
+  ];
+
+  it("states the commit content rule whole at every committer site", () => {
+    for (const [site, region] of COMMIT_CONTENT_SITES) {
+      expect(region, `${site} must carry the section`).not.toBe("");
+      expect(missingFacts(region, COMMIT_CONTENT_FACTS), `${site} states the content rule whole`).toEqual([]);
+      expect(region.toLowerCase(), `${site} keeps the process trace in the KDs`).toContain("process trace");
+    }
+  });
+
+  it("loads the commit carrier at both committer modes", () => {
+    for (const [site, content] of [
+      ["committer-checkpoint", checkpointSkill],
+      ["committer-cleanup", cleanupSkill],
+    ]) {
+      expect(content, `${site} carries the load instruction`).toContain(
+        `Load the \`${COMMIT_MESSAGE_GUIDANCE}\` skill`
+      );
+    }
+  });
+
+  it("keeps both committer conventions free of a sibling-skill pointer", () => {
+    for (const [site, region] of [
+      ["committer-checkpoint convention", checkpointConvention],
+      ["committer-cleanup convention", cleanupConvention],
+    ]) {
+      expect(SIBLING_OWNER_POINTER.test(region), `${site} states its rule without a pointer`).toBe(false);
+    }
+  });
+
+  it("reds a committer site stripped of the content rule", () => {
+    // Injected offender: the wording each site used to carry — "what changed and
+    // why" — asks for the delta, which names the edit rather than the decision.
+    // The strip removes the clause that states the deciding property, so a site
+    // reduced to a change narration reports the fact it lost.
+    for (const [site, region] of COMMIT_CONTENT_SITES) {
+      const stripped = region.split("deciding property").join("");
+      expect(stripped, `${site} must carry the clause to strip`).not.toBe(region);
+      expect(missingFacts(stripped, COMMIT_CONTENT_FACTS), `${site} reds without the clause`).toEqual([
+        "deciding property",
+      ]);
+    }
+  });
 });
 
 // The escalation route names the skill the Overseer reaches for, so the
@@ -3154,6 +3371,17 @@ describe("verification verb routing", () => {
 // trio names the dispatch contract, and the tone pair names the phrasing
 // contract. Store-number close references stay out so a title-cited issue
 // can never resolve to an unrelated store record.
+// The Entry Point's first act follows the message it reads: a task specification
+// initializes the lifecycle, while a critique addresses work the current phase has
+// already produced and holds that phase open for amendment. The two facts below are
+// the conduct rule's operative words, so the pin reads the region by heading and
+// reds when either is hollowed out rather than when the surrounding wording moves.
+const ENTRY_POINT_CONDUCT_FACTS = ["review-in-progress", "open for amendment"];
+
+function missingEntryPointConductFacts(region) {
+  return ENTRY_POINT_CONDUCT_FACTS.filter((fact) => !region.includes(fact));
+}
+
 describe("overseer dispatch-discipline anchors", () => {
   it("carries the fault-recovery anchors", () => {
     const overseer = readAgent("overseer.md");
@@ -3172,6 +3400,18 @@ describe("overseer dispatch-discipline anchors", () => {
     const overseer = readAgent("overseer.md");
     expect(overseer).not.toContain("swarm/11");
     expect(overseer).not.toContain("swarm/12");
+  });
+
+  it("holds a critique open for amendment instead of opening a lifecycle", () => {
+    const entryPoint = sectionBetween(readAgent("overseer.md"), "### Entry Point", "### Status Surface");
+    expect(entryPoint, "overseer.md must carry the Entry Point section").not.toBe("");
+    expect(missingEntryPointConductFacts(entryPoint), "the Entry Point states the critique conduct").toEqual([]);
+    // Either fact carries the rule on its own, so a region hollowed of one is read
+    // as the conduct rule's absence and the report names the word that left.
+    for (const fact of ENTRY_POINT_CONDUCT_FACTS) {
+      const hollowed = entryPoint.replace(fact, "");
+      expect(missingEntryPointConductFacts(hollowed), `a region hollowed of ${fact} reds`).toEqual([fact]);
+    }
   });
 });
 
@@ -6393,5 +6633,488 @@ describe("fresh-clone integrity", () => {
     const config = JSON.parse(readClone(ZEN_TEMPLATE));
     const inspector = readClone(join("agents", "inspector.md"));
     expect(sourceFactTokens(pkg, config, inspector)).toEqual(sourceFactTokens());
+  });
+});
+
+// Writing guidance ships one carrier per artifact, so a role loads the rules for
+// the artifact it produces and reads them whole. Three properties hold that
+// shape: every load instruction resolves to a skill on disk, each carrier states
+// the facts its artifact needs, and the clauses shared across artifacts read
+// identically in each carrier. A renamed or deleted carrier reds at the
+// instruction that names it, a hollowed carrier reds at the fact it dropped, and
+// a drifted shared clause reds at the carrier that changed it.
+//
+// Every assertion below names a carrier through these constants, so a rename
+// moves one line here and the producer map keeps its meaning. The retired
+// bundle's name lives in `RETIRED_GUIDANCE_SKILL` alone, which is the one name a
+// retirement deliberately removes from every other site.
+const COMMENTS_GUIDANCE = "code-comment-guidance";
+const DOCUMENTATION_GUIDANCE = "documentation-guidance";
+const COMMIT_MESSAGE_GUIDANCE = "commit-message-guidance";
+const CARRIER_SKILLS = [COMMENTS_GUIDANCE, DOCUMENTATION_GUIDANCE, COMMIT_MESSAGE_GUIDANCE];
+const RETIRED_GUIDANCE_SKILL = "comment-doc-commit-guidance";
+
+const CARRIER_FACTS = {
+  "code-comment-guidance": [
+    "chosen option",
+    "plausible alternative",
+    "deciding property",
+    "current design",
+    "non-trivial block",
+    "vocabulary of the domain",
+    "symbol",
+    "file path",
+    "API name",
+  ],
+  "documentation-guidance": [
+    "describes the artifact as it stands",
+    "current behavior",
+    "heading",
+    "symbol",
+    "file path",
+    "API name",
+    "deviation rationale",
+    "document that owns the contract",
+  ],
+  "commit-message-guidance": [
+    "<type>(<scope>): <imperative description>",
+    "72 characters",
+    "semantic effect",
+    "alternative",
+    "deciding property",
+    "process trace",
+  ],
+};
+
+// The load instruction that names a skill, in the form every producer line
+// carries. Case-insensitive because a role writes the instruction mid-sentence.
+const LOAD_INSTRUCTION = /load the `([a-z0-9-]+)` skill/gi;
+
+function loadTargets(content) {
+  return [...content.matchAll(LOAD_INSTRUCTION)].map((match) => match[1]);
+}
+
+function declaredSkillName(content) {
+  const match = content.match(/^name:\s*(\S+)\s*$/m);
+  return match === null ? "" : match[1];
+}
+
+// A carrier body, or the empty string when the carrier is absent: the assertions
+// below name the missing carrier rather than failing on a read error.
+function carrierText(name) {
+  const path = join(ROOT, "skills", name, "SKILL.md");
+  return existsSync(path) ? bodyRegion(readFileSync(path, "utf8").replace(/\r\n/g, "\n")) : "";
+}
+
+function carrierSites() {
+  return Object.keys(CARRIER_FACTS).map((name) => [name, carrierText(name)]);
+}
+
+// Every site that tells a role or a skill to load another skill: the role
+// definitions and the skill bodies a dispatch reads.
+function loadSites() {
+  const skills = readdirSync(join(ROOT, "skills"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .filter((name) => existsSync(join(ROOT, "skills", name, "SKILL.md")))
+    .map((name) => [`skills/${name}/SKILL.md`, readRoot(join("skills", name, "SKILL.md"))]);
+  return [...agentFiles().map((file) => [`agents/${file}`, readAgent(file)]), ...skills];
+}
+
+function defaultSkillLookup(target) {
+  const path = join(ROOT, "skills", target, "SKILL.md");
+  return existsSync(path) ? declaredSkillName(readFileSync(path, "utf8")) : null;
+}
+
+// One finding per instruction that names a skill the tree does not carry under
+// that name. `lookup` returns the declared frontmatter name, or null when no
+// directory carries the skill; the injected lookup in the offender case proves
+// the mismatch branch reds without a fixture file on disk.
+function loadResolutionFindings(sites, lookup = defaultSkillLookup) {
+  const findings = [];
+  for (const [site, content] of sites) {
+    for (const target of loadTargets(content)) {
+      const declared = lookup(target);
+      if (declared === null) findings.push(`${site} loads \`${target}\` and no skill directory carries it`);
+      else if (declared !== target)
+        findings.push(`${site} loads \`${target}\` and its frontmatter names \`${declared}\``);
+    }
+  }
+  return findings;
+}
+
+// The artifact a role produces decides which carriers it loads: the role that
+// writes comments reads the comment rules, both roles that write documentation
+// read the documentation rules, and the two committer writing modes read the
+// commit-message rules. Keying the expectation on the site rather than on the
+// carrier name is what makes a role told to load a carrier for an artifact it
+// does not produce a finding, and what makes a missing load a finding too.
+const PRODUCER_CARRIER_LOADS = [
+  ["agents/artisan.md", [COMMENTS_GUIDANCE, DOCUMENTATION_GUIDANCE]],
+  ["agents/scribe.md", [DOCUMENTATION_GUIDANCE]],
+  ["skills/committer-checkpoint/SKILL.md", [COMMIT_MESSAGE_GUIDANCE]],
+  ["skills/committer-cleanup/SKILL.md", [COMMIT_MESSAGE_GUIDANCE]],
+];
+
+function producerLoadFindings(sites, expected = PRODUCER_CARRIER_LOADS) {
+  const owed = new Map(expected);
+  const findings = [];
+  for (const [site, content] of sites) {
+    const loaded = loadTargets(content).filter((target) => CARRIER_SKILLS.includes(target));
+    const wanted = owed.get(site) ?? [];
+    for (const target of loaded) {
+      if (!wanted.includes(target)) findings.push(`${site} loads \`${target}\`, which its artifact does not cover`);
+    }
+    for (const target of wanted) {
+      if (!loaded.includes(target)) findings.push(`${site} omits \`${target}\`, which its artifact needs`);
+    }
+  }
+  return findings;
+}
+
+// A retirement lands in two halves, and either half left standing reads as a
+// finished job: a directory that still carries the bundle, and a prose site that
+// still names it. Both are read here, because a load instruction that resolves
+// to a surviving directory passes every resolution check.
+function retiredGuidanceFindings(sites, retiredExists = existsSync(join(ROOT, "skills", RETIRED_GUIDANCE_SKILL))) {
+  const findings = retiredExists ? [`skills/${RETIRED_GUIDANCE_SKILL} survives the retirement`] : [];
+  for (const [site, content] of sites) {
+    if (content.includes(RETIRED_GUIDANCE_SKILL))
+      findings.push(`${site} names the retired skill \`${RETIRED_GUIDANCE_SKILL}\``);
+  }
+  return findings;
+}
+
+describe("guidance carriers by artifact", () => {
+  function headingRegion(content, startHeading, endHeading) {
+    const start = content.indexOf(startHeading);
+    if (start === -1) return "";
+    const end = content.indexOf(endHeading, start + startHeading.length);
+    return content.slice(start, end === -1 ? undefined : end);
+  }
+
+  function missingFacts(content, facts) {
+    return facts.filter((fact) => !content.includes(fact));
+  }
+
+  it("resolves every load instruction to a skill on disk", () => {
+    const sites = loadSites();
+    expect(
+      sites.flatMap(([, content]) => loadTargets(content)).length,
+      "the sweep must read the load instructions it pins"
+    ).toBeGreaterThan(0);
+    expect(loadResolutionFindings(sites)).toEqual([]);
+  });
+
+  it("reds a load instruction whose skill is missing or misnamed", () => {
+    expect(loadResolutionFindings([["agents/example.md", "Load the `absent-carrier` skill"]])).toEqual([
+      "agents/example.md loads `absent-carrier` and no skill directory carries it",
+    ]);
+    expect(
+      loadResolutionFindings(
+        [["agents/example.md", "Load the `documentation-guidance` skill"]],
+        () => "other-guidance"
+      )
+    ).toEqual(["agents/example.md loads `documentation-guidance` and its frontmatter names `other-guidance`"]);
+  });
+
+  it("states each carrier's required facts", () => {
+    for (const [name, facts] of Object.entries(CARRIER_FACTS)) {
+      const body = carrierText(name);
+      expect(body, `${name} exists with a body`).not.toBe("");
+      expect(missingFacts(body, facts), `${name} states its artifact's facts`).toEqual([]);
+      expect(body.split("**Exemplar:**").length - 1, `${name} carries one worked exemplar`).toBe(1);
+    }
+  });
+
+  it("reds a carrier hollowed of one required fact", () => {
+    // One fact at a time, so a red run names the fact the carrier lost.
+    for (const [name, facts] of Object.entries(CARRIER_FACTS)) {
+      const body = carrierText(name);
+      for (const fact of facts) {
+        expect(missingFacts(body.split(fact).join(""), [fact]), `${name} reds without "${fact}"`).toEqual([fact]);
+      }
+    }
+  });
+
+  // The clauses every carrier states the same way: the three-part definition of
+  // the why referent and the three language rules that hold across artifacts.
+  // The language rule that scopes its detection target per artifact stays out.
+  function sharedClauses(content) {
+    const referent = headingRegion(content, '## The "Why" Referent', "\n## ");
+    const language = headingRegion(content, "## Technical Language", "\n## ");
+    return {
+      definition: referent
+        .split("\n")
+        .filter((line) => /^\| (Chosen option|Plausible alternative|Deciding property) \|/.test(line)),
+      language: language.split("\n").filter((line) => /^[234]\. /.test(line)),
+    };
+  }
+
+  function sharedClauseDrift(carriers) {
+    const [[firstName, firstBody], ...rest] = carriers;
+    const reference = sharedClauses(firstBody);
+    const findings = [];
+    for (const key of ["definition", "language"]) {
+      if (reference[key].length !== 3)
+        findings.push(`${firstName} states ${reference[key].length} of 3 shared ${key} clauses`);
+    }
+    for (const [name, body] of rest) {
+      const block = sharedClauses(body);
+      for (const key of ["definition", "language"]) {
+        if (block[key].length !== reference[key].length) {
+          findings.push(`${name} states ${block[key].length} shared ${key} clauses against ${reference[key].length}`);
+          continue;
+        }
+        reference[key].forEach((line, index) => {
+          if (block[key][index] !== line) findings.push(`${name} drifts on the shared ${key} clause: ${line}`);
+        });
+      }
+    }
+    return findings;
+  }
+
+  it("states the shared clauses identically across the carriers", () => {
+    expect(sharedClauseDrift(carrierSites())).toEqual([]);
+  });
+
+  it("reds a carrier stripped of a shared clause or drifted from one", () => {
+    const carriers = carrierSites();
+    const withoutLanguageRule = (body) =>
+      body
+        .split("\n")
+        .filter((line) => !/^3\. /.test(line))
+        .join("\n");
+    const withoutDefinitionRow = (body) =>
+      body
+        .split("\n")
+        .filter((line) => !line.startsWith("| Plausible alternative |"))
+        .join("\n");
+    for (const mutate of [withoutLanguageRule, withoutDefinitionRow]) {
+      const mutated = carriers.map(([name, body], index) => [name, index === 1 ? mutate(body) : body]);
+      expect(sharedClauseDrift(mutated), "a removed shared clause must red").not.toEqual([]);
+    }
+  });
+
+  it("loads each carrier at the sites its artifact belongs to", () => {
+    expect(producerLoadFindings(loadSites())).toEqual([]);
+  });
+
+  it("reds a site that loads a carrier its artifact does not cover", () => {
+    const sites = loadSites();
+    const withExtraLoad = (site, line) =>
+      sites.map(([name, content]) => (name === site ? [name, `${content}\n\n${line}`] : [name, content]));
+    expect(
+      producerLoadFindings(
+        withExtraLoad("agents/scribe.md", `Load the \`${COMMENTS_GUIDANCE}\` skill before writing a comment`)
+      )
+    ).toEqual([`agents/scribe.md loads \`${COMMENTS_GUIDANCE}\`, which its artifact does not cover`]);
+    expect(
+      producerLoadFindings([["skills/example-guidance/SKILL.md", `Load the \`${COMMIT_MESSAGE_GUIDANCE}\` skill`]])
+    ).toEqual([
+      `skills/example-guidance/SKILL.md loads \`${COMMIT_MESSAGE_GUIDANCE}\`, which its artifact does not cover`,
+    ]);
+  });
+
+  it("reds a producer that drops a carrier its artifact needs", () => {
+    // The instruction writes the carrier name mid-sentence, so the strip removes
+    // the name itself: a load instruction left with an empty target names no
+    // carrier, which is the shape of a dropped load.
+    const withoutDocumentation = loadSites()
+      .filter(([site]) => site === "agents/artisan.md")
+      .map(([site, content]) => [site, content.split(DOCUMENTATION_GUIDANCE).join("")]);
+    expect(producerLoadFindings(withoutDocumentation)).toEqual([
+      `agents/artisan.md omits \`${DOCUMENTATION_GUIDANCE}\`, which its artifact needs`,
+    ]);
+  });
+
+  it("retires the shared bundle it replaced", () => {
+    expect(retiredGuidanceFindings(loadSites())).toEqual([]);
+  });
+
+  it("reds a surviving bundle directory or a lingering name", () => {
+    expect(retiredGuidanceFindings([], true)).toEqual([`skills/${RETIRED_GUIDANCE_SKILL} survives the retirement`]);
+    expect(
+      retiredGuidanceFindings([["agents/example.md", `Load the \`${RETIRED_GUIDANCE_SKILL}\` skill`]], false)
+    ).toEqual([`agents/example.md names the retired skill \`${RETIRED_GUIDANCE_SKILL}\``]);
+  });
+});
+
+// A line citation belongs to a process record: the finding states the position
+// the observer read beside the actual and the expected state, because the record
+// is read against the revision the lifecycle pins. Durable text is read against
+// a tree that moves under it, so its reference names a heading, a symbol, a file
+// path, or an API name. Three properties hold that split where the writer and
+// the reviewer each stand: no durable site carries the dated cell or demonstrates
+// a line coordinate, the documentation carrier and its criterion state the
+// anchor taxonomy, and the comment standard reads the same at the carrier and
+// the criterion that judges a comment.
+describe("moving-tree guidance sites", () => {
+  function headingRegion(content, startHeading, endHeading) {
+    const start = content.indexOf(startHeading);
+    if (start === -1) return "";
+    const end = content.indexOf(endHeading, start + startHeading.length);
+    return content.slice(start, end === -1 ? undefined : end);
+  }
+
+  function missingFacts(content, facts) {
+    return facts.filter((fact) => !content.includes(fact));
+  }
+
+  function presentFacts(content, facts) {
+    return facts.filter((fact) => content.includes(fact));
+  }
+
+  const CAPTURED_CELL_FACTS = ["captured evidence", "capture date"];
+  const COMMENT_FACTS = ["chosen option", "plausible alternative", "deciding property", "current design"];
+  const ANCHOR_FACTS = ["heading", "symbol", "API name"];
+
+  const reviewSkillText = readRoot(join("skills", "code-review-skill", "SKILL.md"));
+  const scribeDurableDocumentation = headingRegion(readAgent("scribe.md"), "### Durable Documentation", "\n## Identity");
+  const artisanCommentCheck = headingRegion(
+    readAgent("artisan.md"),
+    "10. **Code Quality Check**",
+    "\n### Dispatching Committer"
+  );
+  const reviewDocumentationCriterion = headingRegion(reviewSkillText, "### Documentation", "\n### ");
+  const reviewCommentsCriterion = headingRegion(reviewSkillText, "### Comments", "\n### ");
+
+  // Every site whose reader holds the current tree: the three carriers, the
+  // documentation rule the Scribe applies, and both review criteria. A reference
+  // that resolves by content in the carrier resolves the same way where the role
+  // and the reviewer apply it.
+  const MOVING_TREE_SITES = [
+    ["code-comment-guidance carrier", carrierText(COMMENTS_GUIDANCE)],
+    ["documentation-guidance carrier", carrierText(DOCUMENTATION_GUIDANCE)],
+    ["commit-message-guidance carrier", carrierText(COMMIT_MESSAGE_GUIDANCE)],
+    ["agents/scribe.md Durable Documentation", scribeDurableDocumentation],
+    ["code-review-skill Documentation", reviewDocumentationCriterion],
+    ["code-review-skill Comments", reviewCommentsCriterion],
+    ["agents/artisan.md Code Quality Check", artisanCommentCheck],
+  ];
+
+  const ANCHOR_SITES = [
+    ["documentation-guidance carrier", carrierText(DOCUMENTATION_GUIDANCE)],
+    ["code-review-skill Documentation", reviewDocumentationCriterion],
+  ];
+
+  const COMMENT_STANDARD_SITES = [
+    ["code-comment-guidance carrier", carrierText(COMMENTS_GUIDANCE)],
+    ["code-review-skill Comments", reviewCommentsCriterion],
+  ];
+
+  it("keeps the process-record evidence cell out of durable guidance", () => {
+    for (const [site, region] of MOVING_TREE_SITES) {
+      expect(region, `${site} must carry the section`).not.toBe("");
+      expect(presentFacts(region, CAPTURED_CELL_FACTS), `${site} resolves durable text by content`).toEqual([]);
+    }
+  });
+
+  it("names the durable site that reintroduces the evidence cell", () => {
+    // Injected offender: the sentence the durable sites used to carry, appended
+    // to each in turn, so the finding names the site that took the cell back.
+    for (const [site, region] of MOVING_TREE_SITES) {
+      const offender = `${region}\nThe finding records file:line in the captured evidence cell with its capture date.\n`;
+      expect(presentFacts(offender, CAPTURED_CELL_FACTS), `${site} reds on a reintroduced cell`).toEqual(
+        CAPTURED_CELL_FACTS
+      );
+    }
+  });
+
+  // A durable reference names the thing rather than a position in the tree. Each
+  // pattern matches a demonstrated coordinate — a value a reader could copy out
+  // of the text — so the rationale that names a line number as the form it
+  // avoids keeps its place while a real example reds.
+  const POSITIONAL_CITATION_FACTS = [
+    { token: "path with line", pattern: /\b[\w./-]+\.\w+:\d+\b/ },
+    { token: "Line <number>", pattern: /\bLine \d+\b/ },
+    { token: "Line <n>", pattern: /\bLine <[^>]*>/ },
+    { token: "path:line", pattern: /\bpath:line\b/ },
+  ];
+
+  function positionalCitationFacts(content) {
+    return POSITIONAL_CITATION_FACTS.filter((fact) => fact.pattern.test(content)).map((fact) => fact.token);
+  }
+
+  it("keeps a demonstrated line coordinate out of durable guidance", () => {
+    for (const [site, region] of MOVING_TREE_SITES) {
+      expect(region, `${site} must carry the section`).not.toBe("");
+      expect(positionalCitationFacts(region), `${site} anchors durable text by content`).toEqual([]);
+    }
+  });
+
+  it("names the durable site that demonstrates a line coordinate", () => {
+    // One rendered coordinate, appended to each site in turn, so the finding
+    // names the site a reader could copy a position out of.
+    for (const [site, region] of MOVING_TREE_SITES) {
+      const offender = `${region}\nThe review comment cites src/services/order.ts:45 beside the change.\n`;
+      expect(positionalCitationFacts(offender), `${site} reds on a demonstrated coordinate`).toEqual([
+        "path with line",
+      ]);
+    }
+  });
+
+  it("states the content anchor at every documentation site", () => {
+    for (const [site, region] of ANCHOR_SITES) {
+      expect(region, `${site} must carry the section`).not.toBe("");
+      expect(missingFacts(region, ANCHOR_FACTS), `${site} states the anchor taxonomy`).toEqual([]);
+    }
+  });
+
+  it("reds a documentation site stripped of the anchor taxonomy", () => {
+    // One taxonomy fact at a time, so a red run names the fact the site lost.
+    for (const fact of ANCHOR_FACTS) {
+      for (const [site, region] of ANCHOR_SITES) {
+        const stripped = region.split(fact).join("");
+        expect(missingFacts(stripped, [fact]), `${site} reds without "${fact}"`).toEqual([fact]);
+      }
+    }
+  });
+
+  // The anchor facts a site states, reported as a finding that names the site
+  // and the fact it dropped. The agreement assertions below run this over each
+  // operand, so a writer-side drift reds exactly as a reviewer-side one does.
+  function anchorAgreementFindings(sites) {
+    const findings = [];
+    for (const [site, region] of sites) {
+      for (const fact of ANCHOR_FACTS) {
+        if (!region.includes(fact)) findings.push(`${site} omits the anchor fact "${fact}"`);
+      }
+    }
+    return findings;
+  }
+
+  it("states one comment standard and one anchor standard at the writer and reviewer sites", () => {
+    for (const [site, region] of COMMENT_STANDARD_SITES) {
+      expect(region, `${site} must carry the section`).not.toBe("");
+      expect(missingFacts(region, COMMENT_FACTS), `${site} carries the comment standard`).toEqual([]);
+    }
+    // The anchor rule binds the same two operands at both ends of the review:
+    // the documentation carrier and the reviewer's criterion state one fact set,
+    // so a documented reference and a reviewed one resolve the same way.
+    expect(anchorAgreementFindings(ANCHOR_SITES)).toEqual([]);
+  });
+
+  it("names each site that judges a different standard than its counterpart", () => {
+    // Injected offender: the alternative dropped in favour of an outcome label,
+    // which leaves a believable comment rule that no longer matches the writer's.
+    for (const [site, region] of COMMENT_STANDARD_SITES) {
+      const drifted = region.split("plausible alternative").join("expected outcome");
+      expect(missingFacts(drifted, COMMENT_FACTS), `${site} reds when its standard drifts`).toEqual([
+        "plausible alternative",
+      ]);
+    }
+    // One operand at a time and one fact at a time: the documentation carrier
+    // and the reviewer criterion each lose an anchor term in turn, so a
+    // writer-side drift reds the agreement as surely as a reviewer-side one, and
+    // the finding names the site that drifted.
+    for (const [site, region] of ANCHOR_SITES) {
+      for (const fact of ANCHOR_FACTS) {
+        const stripped = region.split(fact).join("");
+        expect(anchorAgreementFindings([[site, stripped]]), `${site} reds without "${fact}"`).toEqual([
+          `${site} omits the anchor fact "${fact}"`,
+        ]);
+      }
+    }
   });
 });

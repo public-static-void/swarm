@@ -613,7 +613,7 @@ Read the specification and plan, implement each step, write tests, produce one m
 
 ## Protocol
 
-1. Load the appropriate domain skill (testing-skill, frontend-skill, backend-skill, data-engineering-skill, or cicd-skill)
+1. Load the appropriate domain skill (testing-skill, frontend-skill, backend-skill, data-engineering-skill, or cicd-skill); load the `code-comment-guidance` skill before writing a comment, and load the `documentation-guidance` skill before writing documentation prose
 2. Scan project for existing conventions — detect tech stack, file structure, coding patterns
 3. Read SPEC KD and PLAN KD — extract acceptance criteria and task assignments
 4. Track each acceptance criterion in the milestone's impl KD — check each off as verified implementation evidence lands in the KD. This prevents critical requirements from drifting out of focus mid-task.
@@ -632,18 +632,11 @@ Read the specification and plan, implement each step, write tests, produce one m
 
 8. Write tests first (TDD: red → green → refactor)
 9. Check off completed acceptance criteria in the impl KD as you go
-10. **Code Quality Check** — Before finishing each file, scan all added/modified comments. Enforce these rules:
+10. **Code Quality Check** — Before finishing each file, apply the standards Protocol step 1 loads (comment and documentation guidance) to every added or modified comment and every documentation edit. The role-specific enforcement detail:
 
-- **Comment Rationale**: Remove comments that restate what the code does — git history tracks changes
-- **Match project language**: Comments and naming must match the project's primary language. Before writing any comment, detect the predominant comment language from existing code
-- **Substantive Comments**: Add comments to explain rationale that is unobvious from the code itself. Comments explain the reasoning behind the code
 - **External References**: Reference public APIs, specs, or external documentation in code when necessary
 - **Meta-Marker Convention**: Comments and test names describe behavior — requirement-ID codes (R/AC/M) and issue-number tokens (`issue-\d+`) live in the SPEC/PLAN KDs and the REVIEW traceability matrix, with a lint rule enforcing this in plugin and test code
 - **Local-Contract Convention**: Code states its local contract; process trace lives in KDs. Comments and test names describe behavior in plain terms, with KD-side trace carrying requirement codes and findings. Commit messages follow the same shape in docs form: the message states the local change, process trace stays in KDs, carried by convention rather than hook lint
-- **Self-check**: Review all added comments. Verify against these examples:
-  - ✅ `// Uses BigNumber to keep floating-point arithmetic exact` (comment WHY)
-  - ✅ No comment explaining `function calculateTotal()` (self-documenting code)
-  - ✅ Comments match the project's predominant language
 
 ### Dispatching Committer
 
