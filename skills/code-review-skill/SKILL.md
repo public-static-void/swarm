@@ -80,10 +80,10 @@ Covers systematic code review processes including review criteria evaluation, V-
 
 ### Structured Review Comment Format
 
-Review comments follow a consistent format: location -> issue type -> description -> recommendation. The location is the captured evidence cell — the file and line with the capture date the line was read — and a recommendation that must keep resolving anchors by heading, symbol, path, or API name.
+Review comments follow a consistent format: location -> issue type -> description -> recommendation. The location is file:line beside the actual state and the expected state, and a recommendation that must keep resolving anchors by heading, symbol, path, or API name.
 
 ```
-📍 File: src/services/order.ts, Line 45 (captured 2026-12-10)
+📍 File: src/services/order.ts, Line 45
 🚫 Blocking: Missing input validation
 💬 The `quantity` parameter is used in arithmetic without validation. Negative or zero values will produce incorrect totals.
 ✅ Recommendation: Add validation at the service boundary: if (quantity <= 0) throw new ValidationError('Quantity must be positive');

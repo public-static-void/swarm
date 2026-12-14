@@ -2786,14 +2786,24 @@ describe("rule layers state their rules self-containedly", () => {
     }
   });
 
-  // A line number records what was observed at the moment of observation, so it
-  // is the evidence cell of a finding and it is read with the date it was read.
-  // Durable prose references the artifact by content instead, so its references
-  // survive the code moving beneath them. Both protocols keep the citation duty
-  // they already carried: the split moves the line into the cell, not out of
-  // the finding.
-  const CAPTURED_EVIDENCE_FACTS = ["captured evidence", "capture date"];
+  // Process documentation is read against the revision the lifecycle pins, so it
+  // cites the location it observed as a plain file:line beside the actual and the
+  // expected state. The as-of is held once by the lifecycle identity — the KD
+  // filename's session and generation — so a per-finding capture date restates
+  // what the reader already holds; the date facts below are the drift this set
+  // reds on, matched by their own patterns so a site that regrows either form
+  // names the form it regrew.
+  const PROCESS_EVIDENCE_FACTS = ["file:line"];
+  const RETIRED_DATE_FACTS = [
+    { token: "capture date", pattern: /capture date/i },
+    { token: "captured evidence", pattern: /captured evidence/i },
+    { token: "captured <date>", pattern: /captured (?:\d{4}-\d{2}-\d{2}|\{\{YYYY-MM-DD\}\})/ },
+  ];
   const CONTENT_ANCHOR_FACTS = ["heading", "symbol", "API name"];
+
+  function retiredDateFacts(content) {
+    return RETIRED_DATE_FACTS.filter((fact) => fact.pattern.test(content)).map((fact) => fact.token);
+  }
 
   const analyzerAgent = readAgent("analyzer.md");
   const inspectorAgent = readAgent("inspector.md");
@@ -2816,13 +2826,13 @@ describe("rule layers state their rules self-containedly", () => {
     "\n### "
   );
 
-  // Every evidence site states the captured cell with its date. The comment
+  // Every process-evidence site states the file and the line it read. The comment
   // format is the site whose cell is the line example itself, so it states the
-  // date without restating the anchor taxonomy the joined prose carries. The
+  // coordinate without restating the anchor taxonomy the joined prose carries. The
   // documentation criterion holds the anchor alone, so it left this set for the
   // durable-anchor set below: the reader of a review criterion judges a document
   // against the tree it moves with.
-  const CAPTURED_CELL_SITES = [
+  const PROCESS_EVIDENCE_SITES = [
     ["agents/analyzer.md Protocol step 4", analyzerProtocol],
     ["agents/analyzer.md Principles", analyzerPrinciples],
     ["agents/inspector.md Core Responsibility", inspectorCore],
@@ -2835,26 +2845,28 @@ describe("rule layers state their rules self-containedly", () => {
   ];
   // The anchor rule holds at every fixed-snapshot site whose claim reads as
   // durable, and the documentation criterion is held here explicitly: it states
-  // the anchor and nothing else, so it is in this set and out of the cell set.
+  // the anchor and nothing else, so it is in this set and out of the evidence set.
   const CONTENT_ANCHOR_SITES = [
-    ...CAPTURED_CELL_SITES.filter(([, region]) => region !== reviewCommentFormat),
+    ...PROCESS_EVIDENCE_SITES.filter(([, region]) => region !== reviewCommentFormat),
     ["code-review-skill Documentation", reviewDocumentationSite],
   ];
 
-  it("states the captured evidence cell with its capture date at every evidence site", () => {
-    for (const [site, region] of CAPTURED_CELL_SITES) {
+  it("states the observed location as a plain file-and-line at every evidence site", () => {
+    for (const [site, region] of PROCESS_EVIDENCE_SITES) {
       expect(region, `${site} must carry the section`).not.toBe("");
-      expect(missingFacts(region, CAPTURED_EVIDENCE_FACTS), `${site} states the captured cell with its date`).toEqual(
-        []
-      );
+      expect(missingFacts(region, PROCESS_EVIDENCE_FACTS), `${site} cites the file and the line it read`).toEqual([]);
+      expect(retiredDateFacts(region), `${site} carries no capture date`).toEqual([]);
     }
+    // The rendered finding field is the shape a repair reads, so it carries the
+    // same file-and-line: a placeholder date there reds this assertion.
     expect(reviewFindingShape, "the finding shape must carry File").toContain("**File**");
-    expect(reviewFindingShape, "the finding field carries the date it was captured").toMatch(
-      /captured \{\{YYYY-MM-DD\}\}/
+    expect(reviewFindingShape, "the finding field carries the file and the line").toMatch(
+      /\*\*File\*\*: \{\{[^}]+\}\}:\{\{[^}]+\}\}/
     );
+    expect(retiredDateFacts(reviewFindingShape), "the finding field carries no date").toEqual([]);
   });
 
-  it("states the content anchor beside the captured cell", () => {
+  it("states the content anchor beside the observed location", () => {
     for (const [site, region] of CONTENT_ANCHOR_SITES) {
       expect(missingFacts(region, CONTENT_ANCHOR_FACTS), `${site} anchors durable prose by content`).toEqual([]);
     }
@@ -2869,14 +2881,16 @@ describe("rule layers state their rules self-containedly", () => {
     expect(gatesProtocol).toContain("requirement code and plan-step code");
   });
 
-  it("reds an evidence site stripped of its capture date", () => {
-    // Each site is stripped on its own, so a report names the site that lost
-    // the date rather than the whole sweep.
-    for (const [site, region] of CAPTURED_CELL_SITES) {
-      const stripped = region.split("capture date").join("");
-      expect(stripped, `${site} must carry the capture date to strip`).not.toBe(region);
-      expect(missingFacts(stripped, CAPTURED_EVIDENCE_FACTS), `${site} reds without its capture date`).toEqual([
+  it("reds an evidence site into which a capture date is reintroduced", () => {
+    // Each site takes the injection on its own, so a report names the site that
+    // regrew a date rather than the whole sweep. The injection is the retired
+    // construct whole, so a prose reintroduction and a rendered date both red.
+    for (const [site, region] of PROCESS_EVIDENCE_SITES) {
+      const offender = `${region} (captured evidence cell with its capture date, captured 2026-12-14)`;
+      expect(retiredDateFacts(offender), `${site} reds on a reintroduced capture date`).toEqual([
         "capture date",
+        "captured evidence",
+        "captured <date>",
       ]);
     }
   });
