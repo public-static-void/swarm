@@ -3896,6 +3896,101 @@ describe("INTENT stop-edit boundary (swarm/57)", () => {
   });
 });
 
+// Under an override walk a hop advances on evidence the phase itself owns: its
+// own KD-prefix artifact, written or edited at or after the hop's anchor. Both
+// prose sites must name that artifact — the serial-execution bullet and the
+// manual-override hop sentence — because a reader who learns only "evidence at
+// or after the anchor" would take any fresh KD for a hop's evidence, while the
+// gate accepts only the artifact the phase's prefix maps to. The three named
+// exceptions and the anchor reversion stay stated beside the rule, so the hop
+// sentence does not read as absolute against the CLEANUP identity check, the
+// terminal SWARM verdict and the later-hop window the walk already carries.
+const HOP_ARTIFACT_TERM = "the phase's own KD-prefix artifact";
+const HOP_ARTIFACT_SYMBOL = "KD_TYPE_PREFIXES";
+
+function phaseTransitionRegion(overseer) {
+  return sectionBetween(overseer, "### Phase Transition Rules", "\n## Delegation Rules");
+}
+
+function serialExecutionBullet(overseer) {
+  return sectionBetween(
+    phaseTransitionRegion(overseer),
+    "- **Serial execution**",
+    "\n- **Verification failure**"
+  );
+}
+
+function manualOverrideHopParagraph(overseer) {
+  return sectionBetween(
+    phaseTransitionRegion(overseer),
+    "**Manual override**",
+    "\nThat rule carries exactly three named exceptions"
+  );
+}
+
+function exceptionParagraph(overseer) {
+  return sectionBetween(
+    phaseTransitionRegion(overseer),
+    "That rule carries exactly three named exceptions",
+    "\nAn omitted phase is skipped"
+  );
+}
+
+function anchorReversionParagraph(overseer) {
+  return sectionBetween(phaseTransitionRegion(overseer), "An omitted phase is skipped", "\nREPORT is the terminal hop");
+}
+
+function missingHopArtifactTerm(region) {
+  return [HOP_ARTIFACT_TERM, HOP_ARTIFACT_SYMBOL].filter((term) => !region.includes(term));
+}
+
+describe("override-walk hop phase term", () => {
+  const overseer = readAgent("overseer.md");
+  const bullet = serialExecutionBullet(overseer);
+  const hop = manualOverrideHopParagraph(overseer);
+  const exceptions = exceptionParagraph(overseer);
+  const reversion = anchorReversionParagraph(overseer);
+
+  it("names the phase's own KD-prefix artifact in the serial-execution bullet", () => {
+    expect(bullet, "overseer.md must carry the serial-execution bullet").not.toBe("");
+    expect(missingHopArtifactTerm(bullet), "the bullet states which artifact advances a hop").toEqual([]);
+  });
+
+  it("names the phase's own KD-prefix artifact in the manual-override hop sentence", () => {
+    expect(hop, "overseer.md must carry the manual-override hop paragraph").not.toBe("");
+    expect(missingHopArtifactTerm(hop), "the hop sentence states which artifact completes a hop").toEqual([]);
+  });
+
+  it("reds either region hollowed of the phase-artifact term", () => {
+    for (const [label, region] of [
+      ["serial-execution bullet", bullet],
+      ["manual-override hop sentence", hop],
+    ]) {
+      expect(region, `the ${label} must carry the term to strip`).toContain(HOP_ARTIFACT_TERM);
+      const hollowed = region.split(HOP_ARTIFACT_TERM).join("evidence");
+      expect(missingHopArtifactTerm(hollowed), `a ${label} hollowed of the term reds`).not.toEqual([]);
+    }
+  });
+
+  it("keeps the three named exceptions, the anchor reversion and the DECOMPOSE dual gate stated", () => {
+    expect(exceptions, "overseer.md must carry the exception paragraph").not.toBe("");
+    expect(reversion, "overseer.md must carry the anchor-reversion paragraph").not.toBe("");
+    for (const fact of [
+      "E1 a terminal SWARM hop completes on the registry's completed verdict alone",
+      "E2 the CLEANUP hop completes on the cleanup KD's identity",
+      "E3 the REPORT terminal hop completes on arrival",
+    ]) {
+      expect(exceptions, `the exception paragraph must keep ${fact}`).toContain(fact);
+    }
+    expect(reversion, "the anchor reversion stays stated").toContain(
+      "the anchor returns to the override instant so an artifact written earlier in the same walk still counts for a later hop"
+    );
+    expect(bullet, "the DECOMPOSE dual-KD gate stays stated").toContain(
+      "dual-KD presence for DECOMPOSE, requiring the plan KD and a parseable milestone registry"
+    );
+  });
+});
+
 // The Committer's remit at the CLEANUP authoring site: the CLEANUP dispatch
 // scope is Overseer-authored free text, so the remit clause lives in the
 // Overseer definition where that scope is written — the git closeout belongs to
