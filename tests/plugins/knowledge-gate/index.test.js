@@ -397,9 +397,158 @@ describe("Knowledge-Gate Plugin", () => {
     });
   });
 
-  describe("Vestigial hook removal", () => {
-    it("does not register the tool.execute.before hook", () => {
-      expect(hooks["tool.execute.before"]).toBeUndefined();
+  describe("Store-routing guard — tool.execute.before", () => {
+    async function setSessionAgent(sessionID, agent) {
+      await hooks["chat.params"]({ sessionID, agent }, {});
+    }
+
+    function runBefore(tool, sessionID, args, callID = "c1") {
+      return hooks["tool.execute.before"](
+        { tool, sessionID, callID },
+        { args }
+      );
+    }
+
+    async function captureRejection(promise) {
+      try {
+        await promise;
+        return null;
+      } catch (error) {
+        return error;
+      }
+    }
+
+    it("registers a tool.execute.before handler on the server surface", () => {
+      expect(typeof hooks["tool.execute.before"]).toBe("function");
+    });
+
+    it("refuses a non-curator edit to the issue store and leaves its bytes unchanged", async () => {
+      await setSessionAgent("guard-issue", "artisan");
+      const target = join(ISSUES_DIR, "issue-104.md");
+      writeFileSync(target, "sentinel issue bytes");
+      const error = await captureRejection(runBefore("edit", "guard-issue", { filePath: target }));
+
+      expect(error).toBeTruthy();
+      expect(error.message).toContain(target);
+      expect(error.message).toContain("issue store");
+      expect(error.message).toContain("Habit Builder");
+      expect(error.message).toContain("EVOLVE");
+      expect(error.message).toContain("issue_*");
+      expect(readFileSync(target, "utf8")).toBe("sentinel issue bytes");
+    });
+
+    it("refuses a non-curator write to the memory store and names its curator", async () => {
+      await setSessionAgent("guard-memory", "artisan");
+      const target = join(MEMORY_DIR, "entry-001.json");
+      writeFileSync(target, "{\"sentinel\":true}");
+      const error = await captureRejection(runBefore("write", "guard-memory", { filePath: target }));
+
+      expect(error).toBeTruthy();
+      expect(error.message).toContain(target);
+      expect(error.message).toContain("memory store");
+      expect(error.message).toContain("Scribe");
+      expect(error.message).toContain("EXTRACT");
+      expect(error.message).toContain("memory_*");
+      expect(readFileSync(target, "utf8")).toBe("{\"sentinel\":true}");
+    });
+
+    it("refuses store-helper directories for the generic and project scopes", async () => {
+      await setSessionAgent("guard-scopes", "artisan");
+      const targets = [
+        join(hooks.issuesDirForScope("generic"), "issue-001.md"),
+        join(hooks.memoryDirForScope("project"), "entry-001.json"),
+        join(hooks.memoryDirForScope("generic"), "entry-001.json"),
+        join(hooks.issuesDirForScope("project"), "issue-001.md"),
+      ];
+
+      for (const target of targets) {
+        const error = await captureRejection(runBefore("write", "guard-scopes", { filePath: target }));
+        expect(error, `guarded helper directory target: ${target}`).toBeTruthy();
+      }
+    });
+
+    it("refuses an unidentified session targeting a store path", async () => {
+      const target = join(ISSUES_DIR, "issue-001.md");
+      const error = await captureRejection(
+        runBefore("write", "guard-unknown-session", { filePath: target })
+      );
+      expect(error).toBeTruthy();
+      expect(error.message).toContain("Habit Builder");
+    });
+
+    it("normalizes namespaced and legacy edit tool ids before guarding", async () => {
+      await setSessionAgent("guard-tool-ids", "artisan");
+      const target = join(ISSUES_DIR, "issue-001.md");
+
+      for (const tool of ["default.write", "patch"]) {
+        const error = await captureRejection(runBefore(tool, "guard-tool-ids", { filePath: target }));
+        expect(error, `guarded tool id ${tool}`).toBeTruthy();
+      }
+    });
+
+    it("reads the target path from each supported argument key", async () => {
+      await setSessionAgent("guard-arg-keys", "artisan");
+      const target = join(ISSUES_DIR, "issue-001.md");
+
+      for (const key of ["filePath", "path", "file", "filename", "target"]) {
+        const error = await captureRejection(runBefore("edit", "guard-arg-keys", { [key]: target }));
+        expect(error, `guarded argument key ${key}`).toBeTruthy();
+      }
+    });
+
+    it("passes non-store paths, non-write tools, curator sessions, and empty targets", async () => {
+      await setSessionAgent("guard-pass", "artisan");
+      await setSessionAgent("guard-issue-curator", "habit-builder");
+      await setSessionAgent("guard-memory-curator", "scribe");
+
+      await expect(runBefore("edit", "guard-pass", { filePath: "knowledge/spec-x.md" })).resolves.toBeUndefined();
+      await expect(
+        runBefore("edit", "guard-pass", { filePath: join(ISSUES_DIR, "..", "spec-x.md") })
+      ).resolves.toBeUndefined();
+      await expect(
+        runBefore("skill", "guard-pass", { filePath: join(ISSUES_DIR, "issue-001.md") })
+      ).resolves.toBeUndefined();
+      await expect(
+        runBefore("edit", "guard-issue-curator", { filePath: join(ISSUES_DIR, "issue-001.md") })
+      ).resolves.toBeUndefined();
+      await expect(
+        runBefore("write", "guard-memory-curator", { filePath: join(MEMORY_DIR, "entry-001.json") })
+      ).resolves.toBeUndefined();
+      await expect(runBefore("write", "guard-pass", { filePath: "" })).resolves.toBeUndefined();
+      await expect(runBefore("write", "guard-pass", {})).resolves.toBeUndefined();
+    });
+
+    it("wires the V2 execute.before tool hook to the same guard", async () => {
+      const toolHooks = [];
+      const sessionHooks = [];
+      const ctx = {
+        location: { directory: tempRoot },
+        options: {},
+        app: { version: "test-version" },
+        session: {
+          hook: async (name, handler) => { sessionHooks.push({ name, handler }); },
+        },
+        tool: {
+          hook: async (name, handler) => { toolHooks.push({ name, handler }); },
+          transform: async (apply) => { await apply({ add: () => {} }); },
+        },
+      };
+      await pluginModule.default.setup(ctx);
+
+      const executeBefore = toolHooks.find((h) => h.name === "execute.before");
+      expect(executeBefore).toBeTruthy();
+      const contextHook = sessionHooks.find((h) => h.name === "context");
+      expect(contextHook).toBeTruthy();
+      await contextHook.handler({ sessionID: "guard-v2", agent: "artisan", system: [] });
+
+      await expect(
+        executeBefore.handler({
+          tool: "edit",
+          sessionID: "guard-v2",
+          callID: "c1",
+          args: { filePath: join(ISSUES_DIR, "issue-001.md") },
+        })
+      ).rejects.toThrow(/Habit Builder/);
     });
 
     it("keeps scanHighSeverityIssues exported and functional", () => {

@@ -32,7 +32,7 @@
 // the log. Write/mkdir failures are counted via getDroppedLogCount() and
 // surfaced in the enablement state — never silently dropped, never stderr.
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, existsSync, unlinkSync } from "fs";
-import { join, dirname, basename, resolve } from "path";
+import { join, dirname, basename, resolve, relative, isAbsolute, sep } from "path";
 import { fileURLToPath } from "url";
 // Tool definitions below are plain { description, args, execute } objects —
 // the legacy V1 plugin dependency is removed from package.json, so there is
@@ -2835,6 +2835,115 @@ async function knowledgeGateServer(input, options) {
       return scanOpenIssuesMerged().filter(issue => issue.severity === "high");
     }
 
+    // --- Hook: tool.execute.before (store-routing guard) ---
+    // Chosen option: classify the target path through the store-directory
+    // helpers and refuse before the file tool runs. Alternative: match the
+    // store layout strings in the handler; the helpers own seam overrides and
+    // project namespaces, so reusing them keeps the guarded set and the store
+    // set on one resolution source.
+    const STORE_ROUTING = {
+      issue: {
+        curator: ISSUE_CURATORS[0],
+        label: ISSUE_CURATOR_LABEL,
+        phase: "EVOLVE",
+        route: "issue_*"
+      },
+      memory: {
+        curator: "scribe",
+        label: "Scribe",
+        phase: "EXTRACT",
+        route: "memory_*"
+      }
+    };
+
+    // Chosen option: strip a namespace prefix and map the legacy patch id to
+    // edit. Alternative: match only literal "write"/"edit"; a namespaced
+    // variant would escape the guard, so normalizing to the base tool is the
+    // safe direction.
+    function normalizeStoreGuardTool(tool) {
+      let name = tool;
+      if (typeof name === "string" && name.includes(".")) {
+        const base = name.slice(name.lastIndexOf(".") + 1);
+        if (base.length > 0) name = base;
+      }
+      if (name === "patch") return "edit";
+      return name;
+    }
+
+    // Chosen option: accept every argument key the file tools publish across
+    // hosts. Alternative: read filePath only; a host naming the target under
+    // path, file, filename, or target would bypass the guard, and coverage is
+    // the deciding property.
+    function readStoreGuardTargetPath(args) {
+      if (!args || typeof args !== "object") return "";
+      for (const key of ["filePath", "path", "file", "filename", "target"]) {
+        const value = args[key];
+        if (typeof value === "string" && value.trim().length > 0) return value;
+      }
+      return "";
+    }
+
+    function isWithinStoreDir(filePath, dir) {
+      const base = resolve(dir);
+      return filePath === base || filePath.startsWith(base + sep);
+    }
+
+    function storeKindForPath(filePath) {
+      for (const scope of ["swarm", "generic", "project"]) {
+        if (isWithinStoreDir(filePath, issuesDirForScope(scope))) return "issue";
+        if (isWithinStoreDir(filePath, memoryDirForScope(scope))) return "memory";
+      }
+      // Chosen option: also treat paths under the config store's projects
+      // tree as project-store targets. Alternative: rely on the helper-derived
+      // directories only; a namespace created after server init would then
+      // escape the guard, and coverage is the deciding property.
+      const projectsRoot = join(CONFIG_STORE_ROOT, "knowledge", "projects");
+      const rel = relative(projectsRoot, filePath);
+      if (rel && rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel)) {
+        const segments = rel.split(sep);
+        if (segments.length >= 2 && segments[1] === "issues") return "issue";
+        if (segments.length >= 2 && segments[1] === "memory") return "memory";
+      }
+      return null;
+    }
+
+    // Chosen option: resolve relative targets against the config root and the
+    // project root before containment. Alternative: classify the raw string;
+    // a relative store path would never look contained, and resolve normalizes
+    // a lexical parent-directory escape out of the store.
+    function resolveStoreGuardTargets(rawPath) {
+      if (isAbsolute(rawPath)) return [resolve(rawPath)];
+      return [
+        resolve(CONFIG_STORE_ROOT, rawPath),
+        resolve(PROJECT_STORE_ROOT, rawPath),
+        resolve(process.cwd(), rawPath)
+      ];
+    }
+
+    async function toolExecuteBefore(input, output) {
+      const tool = normalizeStoreGuardTool(input?.tool);
+      if (tool !== "write" && tool !== "edit") return;
+      const args = output?.args ?? input?.args ?? {};
+      const rawPath = readStoreGuardTargetPath(args);
+      if (!rawPath) return;
+
+      let kind = null;
+      for (const candidate of resolveStoreGuardTargets(rawPath)) {
+        kind = storeKindForPath(candidate);
+        if (kind) break;
+      }
+      if (!kind) return;
+
+      const routing = STORE_ROUTING[kind];
+      const agent = (sessionAgentMap.get(input?.sessionID) || "").toLowerCase();
+      if (agent === routing.curator) return;
+
+      throw new Error(
+        `Store routing refusal: direct ${tool} of ${rawPath} targets the ${kind} store, which the ${routing.label} curator owns at phase ${routing.phase}. ` +
+        `Route the write to the ${kind} record through the gate's ${routing.route} tools at ${routing.phase} instead of editing store bytes directly.`
+      );
+    }
+
     // --- Hook: chat.params ---
     // Track which agent is running in each session for memory_search routing.
     async function chatParams(input, output) {
@@ -3030,6 +3139,7 @@ async function knowledgeGateServer(input, options) {
 
     return {
       "chat.params": chatParams,
+      "tool.execute.before": toolExecuteBefore,
       "tool.definition": toolDefinition,
       "experimental.chat.system.transform": systemTransform,
       // Registered custom tools — exposed to the agent's callable tool list
@@ -3180,6 +3290,22 @@ async function knowledgeGateServer(input, options) {
     await ctx.session.hook("context", handleContext);
     try { await ctx.session.hook("compaction", handleContext); } catch {}
     try { await ctx.session.hook("generate", handleContext); } catch {}
+    // Chosen option: register the store-routing guard on the V2 execute.before
+    // tool hook when the host supplies one. Alternative: call ctx.tool.hook
+    // unconditionally; older host mocks omit it, and setup must still load
+    // where the hook is unavailable rather than fail plugin initialization.
+    if (typeof ctx?.tool?.hook === "function") {
+      await ctx.tool.hook("execute.before", async (event) => {
+        const args = event?.input ?? event?.args;
+        const v1Out = { args };
+        await v1["tool.execute.before"]?.(
+          { tool: event?.tool, sessionID: event?.sessionID, callID: event?.callID },
+          v1Out
+        );
+        if (event && "input" in event) event.input = v1Out.args;
+        if (event && "args" in event) event.args = v1Out.args;
+      });
+    }
     // Custom memory/issue tools: each V1 map entry's `args` points at its
     // V2_SCHEMAS JSON Schema entry — the single source of truth — so the
     // registration exposes that typed schema as the model-facing input, and
