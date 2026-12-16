@@ -2960,6 +2960,121 @@ describe("rule layers state their rules self-containedly", () => {
   });
 });
 
+// The review gate judges a traceability matrix in which one row can be a
+// curator-owned store write: that write lands in the phase that owns the store,
+// so the row records the route instead of a check this session ran. The gate
+// admits that one row shape and keeps the FAIL standing for every other
+// unchecked or deferred row, because an exemption wide enough to cover
+// unverified work would read as a pass nobody earned. These pins read the two
+// carriers that judge the row and the matrix that states the row vocabulary.
+const DEFERRAL_PROVENANCE_FACTS = [
+  "curator-owned store write",
+  "`Habit Builder`",
+  "`Scribe`",
+  "`EVOLVE`",
+  "`EXTRACT`",
+  "routing note",
+];
+
+// The pointer shapes a review criterion could reintroduce into the region it
+// lands in: a path into another layer, a section anchor, and a "see <sibling>
+// skill for" clause. The layer sweep owns the file-wide predicate; this one
+// narrows it to a single region, so a pointer added there names the region
+// rather than failing the whole file.
+const CRITERION_POINTER =
+  /agents\/[a-z-]+\.md|skills\/[a-z-]+\/SKILL\.md|§|see\s+(?:the\s+)?[a-z]+(?:-[a-z]+)*\s+skill\s+for\b/i;
+
+// A numbered rule from an enforcement list, read as the rule and any wrapped
+// continuation lines up to the next numbered item, blank line, or heading.
+function numberedRule(region, number) {
+  const lines = region.split("\n");
+  const start = lines.findIndex((line) => new RegExp(`^${number}\\. `).test(line));
+  if (start === -1) return "";
+  const body = [lines[start]];
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i].trim() === "" || /^\d+\. /.test(lines[i]) || lines[i].startsWith("#")) break;
+    body.push(lines[i]);
+  }
+  return body.join("\n");
+}
+
+function enforcementRegion(content) {
+  return sectionBetween(content, "### Enforcement Rules", "\n## Gate Locations");
+}
+
+// A rule 4 or rule 6 that states the qualifying row's provenance admits that
+// row and keeps the FAIL for the rest. One that drops a provenance fact, or the
+// FAIL, is the widening this pin exists to catch.
+function deferralRuleFindings(region) {
+  const rule4 = numberedRule(region, 4);
+  const rule6 = numberedRule(region, 6);
+  const findings = [];
+  if (rule4 === "") findings.push("rule 4 is missing");
+  if (rule6 === "") findings.push("rule 6 is missing");
+  if (!rule4.includes("deferred")) findings.push("rule 4 does not name the deferred row status");
+  for (const [rule, label] of [
+    [rule4, "rule 4"],
+    [rule6, "rule 6"],
+  ]) {
+    for (const fact of DEFERRAL_PROVENANCE_FACTS) {
+      if (!rule.includes(fact)) findings.push(`${label} does not name the ${fact}`);
+    }
+    if (!rule.includes("FAIL")) findings.push(`${label} does not state the FAIL`);
+    if (!/every other/i.test(rule)) findings.push(`${label} does not keep the FAIL for every other row`);
+  }
+  return findings;
+}
+
+describe("review-gate deferral provenance", () => {
+  const gates = readRoot(join("skills", "verification-gates", "SKILL.md"));
+  const review = readRoot(join("skills", "code-review-skill", "SKILL.md"));
+  const rules = enforcementRegion(gates);
+  const matrix = sectionBetween(gates, "### Traceability Matrix", "\n### Enforcement Rules");
+  const checklist = sectionBetween(review, "### Testing and Traceability", "\n### ");
+
+  it("admits one qualifying deferred store-write row and keeps the FAIL for every other unchecked row", () => {
+    expect(rules, "verification-gates must carry an Enforcement Rules section").not.toBe("");
+    expect(deferralRuleFindings(rules)).toEqual([]);
+  });
+
+  it("judges that row on the vocabulary the matrix already states", () => {
+    expect(matrix, "verification-gates must carry a Traceability Matrix section").not.toBe("");
+    expect(matrix).toContain("PASS / FAIL / deferred");
+  });
+
+  it("reds a rule that drops one provenance fact or the standing FAIL", () => {
+    for (const fact of DEFERRAL_PROVENANCE_FACTS) {
+      const stripped = rules.split(fact).join("the route");
+      expect(stripped, `the rules must carry ${fact} to strip`).not.toBe(rules);
+      expect(deferralRuleFindings(stripped), `the rules must red without ${fact}`).not.toEqual([]);
+    }
+    const rule6 = numberedRule(rules, 6);
+    const withoutFail = rules.replace(rule6, rule6.split("FAIL").join("verdict"));
+    expect(deferralRuleFindings(withoutFail), "rule 6 must red once the standing FAIL is removed").not.toEqual([]);
+  });
+
+  it("states the same provenance criterion in the review checklist", () => {
+    expect(checklist, "code-review-skill must carry a Testing and Traceability section").not.toBe("");
+    const missing = [...DEFERRAL_PROVENANCE_FACTS, "every other unchecked row is a FAIL"].filter(
+      (fact) => !checklist.includes(fact)
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it("states the criterion in the reviewer's own words", () => {
+    expect(CRITERION_POINTER.test(checklist), `the criterion defers to another layer: ${checklist}`).toBe(false);
+    expect(checklist).not.toContain("curator-managed");
+  });
+
+  it("reds a checklist criterion stripped of a provenance fact", () => {
+    for (const fact of DEFERRAL_PROVENANCE_FACTS) {
+      const stripped = checklist.split(fact).join("the route");
+      expect(stripped, `the checklist must carry ${fact} to strip`).not.toBe(checklist);
+      expect(DEFERRAL_PROVENANCE_FACTS.filter((value) => !stripped.includes(value))).not.toEqual([]);
+    }
+  });
+});
+
 // The escalation route names the skill the Overseer reaches for, so the
 // instruction and the skill allow list are one contract: an instruction the
 // grant does not admit strands the role at the block it is told to handle, and
