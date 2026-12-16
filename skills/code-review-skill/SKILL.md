@@ -52,6 +52,7 @@ Covers systematic code review processes including review criteria evaluation, V-
 - [ ] New code has corresponding tests at the appropriate level (unit for logic, integration for boundaries)
 - [ ] Tests cover happy path, edge cases, and error conditions
 - [ ] V-Model traceability: every change links to a requirement, story, or bug report
+- [ ] A `deferred` traceability row names the curator-owned store write, the curator (`Habit Builder` or `Scribe`), the owning phase (`EVOLVE` or `EXTRACT`), and the routing note that the write is deferred by design to that phase and reaches the record through the gate's tools; every other unchecked row is a FAIL
 - [ ] Test names describe the behavior under test
 
 ### Comments
