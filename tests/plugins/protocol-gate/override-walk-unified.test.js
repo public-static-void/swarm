@@ -427,6 +427,228 @@ describe("Protocol-Gate override walk unification", () => {
     expect(h.marker(c).phases).toEqual([5]);
   });
 
+  it("evidence hop and completion records name the artifact, mtime and anchor consumed", async () => {
+    const expectSingleTokens = (fields, label) => {
+      for (const value of Object.values(fields)) {
+        expect(value, `${label}: ${value} is not a single log token`).toMatch(/^\S+$/);
+      }
+    };
+
+    // (a) an evidence hop: the SWARM head hands off to VERIFY on the fresh
+    // registry written after the walk commit.
+    const s = await swarmSession("walk-prov-hop");
+    await h.commit(s, "{7,8,10}");
+    swarmEvidence(s);
+    const registryFile = `milestones-feature-${s}.md`;
+    const registryMtime = Math.floor(statSync(join(h.knowledgeDir(), registryFile)).mtimeMs);
+    const walkSince = h.marker(s).since;
+    h.clearLog();
+    await h.tick(s, "prov-hop");
+    expect(h.hooks.sessionPhaseMap.get(s)).toBe(h.hooks.STATES.VERIFY);
+    const hops = walkHopRecords(s);
+    expect(hops, "no always-on WALK_HOP record for the evidence hop").toHaveLength(1);
+    expect(hops[0].fields).toMatchObject({ from: "7", to: "8", queue: "[8,10]" });
+    expect(hops[0].fields.mechanism, "an evidence hop does not name its mechanism").toBe("evidence");
+    expect(hops[0].fields.evidence, "an evidence hop does not name the accepted artifact").toBe(registryFile);
+    expect(hops[0].fields.evidenceMtime, "the accepted mtime was not recorded").toBe(String(registryMtime));
+    expect(hops[0].fields.anchor, "the anchor the predicate compared was not recorded").toBe(String(walkSince));
+    expect(hops[0].fields.failures, "an evidence hop carries a safety counter").toBeUndefined();
+    expect(hops[0].fields.redispatches, "an evidence hop carries a safety counter").toBeUndefined();
+    expect(hops[0].fields.toolCalls, "an evidence hop carries a safety counter").toBeUndefined();
+    expectSingleTokens(hops[0].fields, "evidence hop");
+
+    // (b) `WALK_CLEARED` on an origin-return names the accepted KD it cleared on.
+    const c = "walk-prov-clear";
+    await swarmSession(c);
+    await h.commit(c, "{3,5}");
+    swarmEvidence(c);
+    const clearSince = h.marker(c).since;
+    h.createFreshKD(`exploration-prov-${c}.md`);
+    await h.tick(c, "prov-clear-1");
+    expect(h.hooks.sessionPhaseMap.get(c)).toBe(h.hooks.STATES.ALIGN);
+    h.clearLog();
+    h.createFreshKD(`spec-prov-${c}.md`);
+    const specMtime = Math.floor(statSync(join(h.knowledgeDir(), `spec-prov-${c}.md`)).mtimeMs);
+    await h.tick(c, "prov-clear-2");
+    expect(h.marker(c), "the exhausted queue did not clear").toBeFalsy();
+    const cleared = h.records("WALK_CLEARED").map(h.parseRecord).filter((r) => r.fields.session === c);
+    expect(cleared, "no always-on WALK_CLEARED record").toHaveLength(1);
+    expect(cleared[0].fields).toMatchObject({ reason: "origin-return", from: "5", to: String(h.hooks.STATES.SWARM), queue: "[5]" });
+    expect(cleared[0].fields.mechanism).toBe("evidence");
+    expect(cleared[0].fields.evidence).toBe(`spec-prov-${c}.md`);
+    expect(cleared[0].fields.evidenceMtime).toBe(String(specMtime));
+    expect(cleared[0].fields.anchor).toBe(String(clearSince));
+    expectSingleTokens(cleared[0].fields, "cleared record");
+
+    // (c) `WALK_COMPLETE` on the terminal REPORT hop names its accepted KD. The
+    // CLEANUP identity verdict consults no clock, so the anchor it compared is
+    // `none` — never the walk's `since`.
+    const r = "walk-prov-complete";
+    await h.initOverseer(r);
+    h.hooks.sessionPhaseMap.set(r, h.hooks.STATES.EVOLVE);
+    h.hooks.sessionPhaseMap.set(`${r}:sid`, r);
+    await h.commit(r, "{10,11,12}");
+    h.createFreshKD(`process-prov-${r}.md`, "process evidence");
+    await h.tick(r, "prov-complete-1");
+    expect(h.hooks.sessionPhaseMap.get(r)).toBe(h.hooks.STATES.CLEANUP);
+    h.clearLog();
+    h.createFreshKD(`cleanup-prov-${r}.md`, h.cleanupKD(r));
+    const cleanupMtime = Math.floor(statSync(join(h.knowledgeDir(), `cleanup-prov-${r}.md`)).mtimeMs);
+    await h.tick(r, "prov-complete-2");
+    expect(h.hooks.sessionPhaseMap.get(r), "the terminal REPORT hop did not complete").toBe(h.hooks.STATES.REPORT);
+    const complete = h.records("WALK_COMPLETE").map(h.parseRecord).filter((x) => x.fields.session === r);
+    expect(complete, "no always-on WALK_COMPLETE record").toHaveLength(1);
+    expect(complete[0].fields).toMatchObject({ terminal: "REPORT", kind: "hop" });
+    expect(complete[0].fields.mechanism).toBe("evidence");
+    expect(complete[0].fields.evidence).toBe(`cleanup-prov-${r}.md`);
+    expect(complete[0].fields.evidenceMtime).toBe(String(cleanupMtime));
+    expect(complete[0].fields.anchor, "a clock-free identity verdict recorded an anchor").toBe("none");
+    expectSingleTokens(complete[0].fields, "complete record");
+
+    // (d) a terminal REPORT hop out of a phase-prefixed gate records the anchor
+    // its predicate compared.
+    const t = "walk-prov-terminal";
+    await swarmSession(t);
+    await h.commit(t, "{3,12}");
+    expect(h.marker(t).phases).toEqual([3, 12]);
+    const terminalSince = h.marker(t).since;
+    h.clearLog();
+    h.createFreshKD(`exploration-prov-${t}.md`);
+    const explorationMtime = Math.floor(statSync(join(h.knowledgeDir(), `exploration-prov-${t}.md`)).mtimeMs);
+    await h.tick(t, "prov-terminal");
+    expect(h.hooks.sessionPhaseMap.get(t), "the terminal REPORT hop did not land").toBe(h.hooks.STATES.REPORT);
+    expect(h.marker(t), "the completed walk left its marker behind").toBeFalsy();
+    const terminal = h.records("WALK_COMPLETE").map(h.parseRecord).filter((x) => x.fields.session === t);
+    expect(terminal, "no always-on WALK_COMPLETE record for the terminal hop").toHaveLength(1);
+    expect(terminal[0].fields).toMatchObject({ terminal: "REPORT", kind: "hop" });
+    expect(terminal[0].fields.mechanism).toBe("evidence");
+    expect(terminal[0].fields.evidence).toBe(`exploration-prov-${t}.md`);
+    expect(terminal[0].fields.evidenceMtime).toBe(String(explorationMtime));
+    expect(terminal[0].fields.anchor).toBe(String(terminalSince));
+    expectSingleTokens(terminal[0].fields, "terminal complete record");
+  });
+
+  it("a re-entered hop records the re-entry anchor the predicate compared", async () => {
+    const s = await swarmSession("walk-prov-resume");
+    await h.commit(s, "{7,8,10}");
+    swarmEvidence(s);
+    const walkSince = h.marker(s).since;
+
+    // The SWARM head hands off to VERIFY on the fresh registry.
+    await h.tick(s, "prov-resume-hop");
+    expect(h.hooks.sessionPhaseMap.get(s)).toBe(h.hooks.STATES.VERIFY);
+    h.clearLog();
+
+    // A FAIL inside the walk suspends it at SWARM with the queue intact.
+    h.createKD(`review-fail-${s}.md`, h.reviewKD("FAIL", "M1"));
+    h.ageKD(`review-fail-${s}.md`, walkSince + 1);
+    await h.tick(s, "prov-resume-fail");
+    expect(h.hooks.sessionPhaseMap.get(s)).toBe(h.hooks.STATES.SWARM);
+    expect(h.marker(s).state).toBe("suspended");
+
+    // The repair re-enters the head with a re-entry anchor.
+    reclose(s);
+    await h.tick(s, "prov-resume-reentry");
+    expect(h.hooks.sessionPhaseMap.get(s)).toBe(h.hooks.STATES.VERIFY);
+    const hopSince = h.marker(s).hopSince;
+    expect(typeof hopSince, "the resumed hop carries no re-entry anchor").toBe("number");
+    h.clearLog();
+
+    h.createFreshKD(`review-pass-${s}.md`, h.reviewKD("PASS"));
+    const reviewMtime = Math.floor(statSync(join(h.knowledgeDir(), `review-pass-${s}.md`)).mtimeMs);
+    await h.tick(s, "prov-resume-pass");
+    expect(h.hooks.sessionPhaseMap.get(s)).toBe(h.hooks.STATES.EVOLVE);
+    const hops = walkHopRecords(s);
+    expect(hops, "no always-on WALK_HOP record for the resumed hop").toHaveLength(1);
+    expect(hops[0].fields).toMatchObject({ from: "8", to: "10", queue: "[10]" });
+    expect(hops[0].fields.mechanism).toBe("evidence");
+    expect(hops[0].fields.evidence).toBe(`review-pass-${s}.md`);
+    expect(hops[0].fields.evidenceMtime).toBe(String(reviewMtime));
+    expect(hops[0].fields.anchor, "a resumed hop recorded the pre-suspension anchor").toBe(String(hopSince));
+  });
+
+  it("a safety force-advance records its own mechanism and counter, never evidence", async () => {
+    const safetyCases = [
+      {
+        name: "stuck disk-check failures",
+        session: "walk-prov-safety-failures",
+        mechanism: "safety-force-advance",
+        counterField: "failures",
+        drive: async (s) => { for (let i = 0; i < 15; i++) await h.glob(s, `prov-fail-${i}`); }
+      },
+      {
+        name: "re-dispatch cap",
+        session: "walk-prov-safety-redispatch",
+        mechanism: "redispatches-cap",
+        counterField: "redispatches",
+        drive: async (s) => {
+          h.hooks.phaseRedispatchCount.set(`${s}:${h.hooks.STATES.EXPLORE}`, 5);
+          try {
+            await h.hooks["tool.execute.before"](
+              { tool: "subagent", sessionID: s, callID: "prov-redispatch" },
+              { args: { subagent_type: "explorer", prompt: "DISPATCH TO: explorer\nMODE: explore" } }
+            );
+          } catch (_) {
+            // A refusal after the advance is not this case's subject: the
+            // assertion below is that the advance still happened.
+          }
+        }
+      },
+      {
+        name: "pending-verification timeout",
+        session: "walk-prov-safety-pending",
+        mechanism: "pending-verification-timeout",
+        counterField: "toolCalls",
+        drive: async (s) => {
+          h.hooks.pendingVerification.set(s, { expectedPrefixes: ["exploration"], toolType: "write", timestamp: Date.now(), toolCalls: 0 });
+          h.hooks.pendingVerificationToolCount.set(s, 14);
+          h.hooks.diskCheckFailures.set(s, 0);
+          await h.glob(s, "prov-pending-1");
+        }
+      }
+    ];
+
+    for (const c of safetyCases) {
+      await swarmSession(c.session);
+      await h.commit(c.session, "{3,5}");
+      swarmEvidence(c.session);
+      expect(h.hooks.sessionPhaseMap.get(c.session)).toBe(h.hooks.STATES.EXPLORE);
+      h.clearLog();
+      await c.drive(c.session);
+      expect(h.hooks.sessionPhaseMap.get(c.session), `${c.name} no longer advances to the named hop`).toBe(h.hooks.STATES.ALIGN);
+      expect(h.marker(c.session).phases, `${c.name} did not pop the queue head`).toEqual([5]);
+      const hops = walkHopRecords(c.session);
+      expect(hops, `${c.name} left no WALK_HOP record`).toHaveLength(1);
+      expect(hops[0].fields, `${c.name} does not read as a safety advance`).toMatchObject({
+        from: "3",
+        to: "5",
+        queue: "[5]",
+        mechanism: c.mechanism,
+        evidence: "none",
+        evidenceMtime: "none",
+        anchor: "none"
+      });
+      expect(Number(hops[0].fields[c.counterField]), `${c.name} did not record its trigger counter`).toBeGreaterThan(0);
+      for (const value of Object.values(hops[0].fields)) {
+        expect(value, `${c.name}: ${value} is not a single log token`).toMatch(/^\S+$/);
+      }
+    }
+
+    // The same head reached on evidence reads differently from every safety hop.
+    const e = "walk-prov-safety-evidence";
+    await swarmSession(e);
+    await h.commit(e, "{3,5}");
+    swarmEvidence(e);
+    h.clearLog();
+    h.createFreshKD(`exploration-prov-${e}.md`);
+    await h.tick(e, "prov-evidence-hop");
+    expect(h.hooks.sessionPhaseMap.get(e)).toBe(h.hooks.STATES.ALIGN);
+    const evidenceHop = walkHopRecords(e)[0].fields;
+    expect(evidenceHop.mechanism).toBe("evidence");
+    expect(evidenceHop.evidence).toBe(`exploration-prov-${e}.md`);
+    expect(evidenceHop.evidence).not.toBe("none");
+  });
+
   it("FAIL suspends the walk and re-anchors the hop", async () => {
     const s = await swarmSession("walk-t11");
     await h.commit(s, "{7,8,10}");

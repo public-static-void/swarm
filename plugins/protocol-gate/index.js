@@ -3557,6 +3557,89 @@ const WALK_CLEAR_REASON = Object.freeze({
   EXHAUSTED: "exhausted"
 });
 
+// The closed vocabulary a forward-advance record's `mechanism` field carries:
+// `evidence` for a disk-evidence advance, the other three for the safety site
+// that fired. A record that named only the hop made a safety force-advance and
+// an evidence hop read identically, so the log could not answer which one
+// moved the lifecycle.
+const WALK_MECHANISMS = Object.freeze({
+  EVIDENCE: "evidence",
+  SAFETY_FORCE_ADVANCE: "safety-force-advance",
+  REDISPATCHES_CAP: "redispatches-cap",
+  PENDING_VERIFICATION_TIMEOUT: "pending-verification-timeout"
+});
+
+// The counter field each safety mechanism records — the number its trigger
+// compared. One field per mechanism rather than a shared `counter` key, so a
+// reader greps the counter by the name the trigger uses in its own record.
+const WALK_MECHANISM_COUNTERS = Object.freeze({
+  [WALK_MECHANISMS.SAFETY_FORCE_ADVANCE]: "failures",
+  [WALK_MECHANISMS.REDISPATCHES_CAP]: "redispatches",
+  [WALK_MECHANISMS.PENDING_VERIFICATION_TIMEOUT]: "toolCalls"
+});
+
+// Renders one provenance value as a single log token: the record transport
+// joins key=value pairs with spaces, so a value carrying whitespace (a KD
+// basename with a space) would split into a pair no reader can map back to its
+// field. Folding the whitespace onto "_" was chosen over dropping the value,
+// because a dropped value leaves the record as uninformative as it was before.
+function walkProvenanceToken(value, fallback) {
+  if (value === null || value === undefined || value === "") return fallback;
+  return String(value).replace(/\s+/g, "_");
+}
+
+// The provenance fields a forward-advance record carries, appended after the
+// existing fields so every existing reader and `toMatchObject` pin keeps its
+// names, values and order. A decision with no provenance carrier yields no
+// fields, so divergence and resume records keep their shapes.
+function walkProvenanceFields(decision) {
+  const provenance = decision && decision.provenance;
+  if (!provenance) return [];
+  const fields = [
+    ["mechanism", walkProvenanceToken(provenance.mechanism, WALK_MECHANISMS.EVIDENCE)],
+    ["evidence", walkProvenanceToken(provenance.evidence, "none")],
+    ["evidenceMtime", walkProvenanceToken(provenance.evidenceMtime, "none")],
+    ["anchor", walkProvenanceToken(provenance.anchor, "none")]
+  ];
+  if (provenance.counter && provenance.counter.field) {
+    fields.push([provenance.counter.field, walkProvenanceToken(provenance.counter.value, "0")]);
+  }
+  return fields;
+}
+
+// Provenance for a disk-evidence advance, built from what the gate's predicate
+// accepted. The basename (never the path) keeps the value one token and names
+// the artifact the operator can open; a negative or absent mtime/anchor means
+// the predicate compared no anchor, which is recorded as `none` rather than
+// borrowed from a neighbouring value.
+function walkEvidenceProvenance(basis) {
+  const evidence = basis && basis.evidence ? String(basis.evidence).split("/").pop() : null;
+  const mtime = basis && typeof basis.evidenceMtime === "number" && basis.evidenceMtime >= 0
+    ? Math.floor(basis.evidenceMtime)
+    : null;
+  const anchor = basis && typeof basis.anchor === "number" ? Math.floor(basis.anchor) : null;
+  return {
+    mechanism: WALK_MECHANISMS.EVIDENCE,
+    evidence: evidence ?? "none",
+    evidenceMtime: mtime ?? "none",
+    anchor: anchor ?? "none"
+  };
+}
+
+// Provenance for a safety force-advance: the site names its mechanism token
+// and the counter its trigger compared. No evidence was read on this path, so
+// the evidence fields stay `none` instead of naming a file the gate happened
+// to see on disk — that file did not drive the advance.
+function walkSafetyProvenance(mechanism, counterValue) {
+  return {
+    mechanism,
+    evidence: "none",
+    evidenceMtime: "none",
+    anchor: "none",
+    counter: { field: WALK_MECHANISM_COUNTERS[mechanism], value: counterValue }
+  };
+}
+
 // IC-5 — the ONE next-hop decision every forward-advance site uses. Callers
 // supply only their own serial fallback; the queue decides everything else, so
 // no site can compute a forward target inline.
@@ -3792,8 +3875,20 @@ function evaluateCleanupArtifact(sessionID, sessionPhaseMap) {
   return firstFailure;
 }
 
-function checkDiskAdvancement(sessionID, phase, sessionPhaseMap, swarmDispatchCount, f1Options) {
+function checkDiskAdvancement(sessionID, phase, sessionPhaseMap, swarmDispatchCount, f1Options, evidenceBasis) {
   if (phase === undefined) return false;
+
+  // Names the artifact whose evidence the predicate accepted, so the caller can
+  // carry it into the advance record. An out-parameter instead of a changed
+  // return value: every existing caller and pin reads this function's boolean,
+  // and a shaped return would turn each `if (!checkDiskAdvancement(...))` into
+  // an object-truthiness bug.
+  const acceptEvidence = (filename, mtimeMs, anchor) => {
+    if (!evidenceBasis) return;
+    evidenceBasis.evidence = filename;
+    evidenceBasis.evidenceMtime = mtimeMs;
+    evidenceBasis.anchor = anchor;
+  };
 
   // A walk whose head sits behind the current phase cannot advance: evidence is
   // irrelevant, because the phase the lifecycle stands in is not a hop of its
@@ -3934,6 +4029,10 @@ function checkDiskAdvancement(sessionID, phase, sessionPhaseMap, swarmDispatchCo
     const registryParses = hasMilestones && locateMilestoneRegistry(sessionID, sessionPhaseMap) !== null;
     const result = hasPlan && registryParses;
     const anchorNote = overrideActive ? `override fresh-evidence since ${overrideAnchor}` : `phase-entry anchor ${freshnessAnchor}`;
+    if (result) {
+      const planFile = sessionFiles.find(f => /^plan-/i.test(f) && isFresh(f));
+      if (planFile) acceptEvidence(planFile, getFileMtimeMs(join(knowledgeDir, planFile)), freshnessAnchor);
+    }
     // A declined dual-KD gate records its three deciding values always-on: a
     // phase stuck at DECOMPOSE must show which of the pair is missing without
     // the debug flag.
@@ -3982,9 +4081,16 @@ function checkDiskAdvancement(sessionID, phase, sessionPhaseMap, swarmDispatchCo
         return false;
       }
       debug(`Disk check VERIFY: newest KD ${verdictInfo.filename} is fresh (mtime=${mtime} >= since=${overrideAnchor}) — evaluating verdict`);
-      return evaluateVerifyVerdict(sessionID, sessionFiles, sessionPhaseMap, f1Options);
+      const verdict = evaluateVerifyVerdict(sessionID, sessionFiles, sessionPhaseMap, f1Options);
+      if (verdict) acceptEvidence(verdictInfo.filename, mtime, overrideAnchor);
+      return verdict;
     }
-    return evaluateVerifyVerdict(sessionID, sessionFiles, sessionPhaseMap, f1Options);
+    const verdict = evaluateVerifyVerdict(sessionID, sessionFiles, sessionPhaseMap, f1Options);
+    if (verdict) {
+      const newestReview = findNewestVerdictKD(sessionFiles, sessionID);
+      if (newestReview) acceptEvidence(newestReview.filename, getFileMtimeMs(join(knowledgeDir, newestReview.filename)), null);
+    }
+    return verdict;
   }
 
   // SWARM advancement requires live milestone-scoped impl KD evidence for
@@ -4051,6 +4157,16 @@ function checkDiskAdvancement(sessionID, phase, sessionPhaseMap, swarmDispatchCo
         ["promoted", "false"]
       ], cause, `SWARM_GATE_BLOCKED|${sessionID}|b:${blockedBy}|c:${gate.checkedOff}/${gate.total}`);
     }
+    if (result) {
+      const evidenceRegistry = readMilestoneRegistry(sessionID, sessionPhaseMap);
+      if (evidenceRegistry) {
+        acceptEvidence(
+          evidenceRegistry.path.split("/").pop(),
+          getFileMtimeMs(evidenceRegistry.path),
+          overrideActive && !terminalHop ? overrideAnchor : null
+        );
+      }
+    }
     debug(`Disk check SWARM: all-checked-off gate → ${gate.ok} (${gate.checkedOff}/${gate.total})${overrideNote}`);
     return result;
   }
@@ -4061,7 +4177,14 @@ function checkDiskAdvancement(sessionID, phase, sessionPhaseMap, swarmDispatchCo
   // freshness is evaluated inside the helper, so the override and
   // non-override paths route through it alike.
   if (phase === STATES.PREFLIGHT) {
-    return evaluatePreflightVerdict(sessionID, sessionFiles, sessionPhaseMap, overrideAnchor);
+    const verdictOk = evaluatePreflightVerdict(sessionID, sessionFiles, sessionPhaseMap, overrideAnchor);
+    if (verdictOk) {
+      const newestPreflight = findNewestPreflightKD(sessionFiles, sessionID);
+      if (newestPreflight) {
+        acceptEvidence(newestPreflight.filename, getFileMtimeMs(join(knowledgeDir, newestPreflight.filename)), overrideAnchor);
+      }
+    }
+    return verdictOk;
   }
 
   // The identity-based CLEANUP gate — see evaluateCleanupArtifact. Validity is
@@ -4078,6 +4201,7 @@ function checkDiskAdvancement(sessionID, phase, sessionPhaseMap, swarmDispatchCo
       return false;
     }
     debug(`Disk check CLEANUP: artifact=${verdict.filename} identity verdict ok (generation=${verdict.generation})`);
+    acceptEvidence(verdict.filename, getFileMtimeMs(join(knowledgeDir, verdict.filename)), null);
     return true;
   }
 
@@ -4090,10 +4214,17 @@ function checkDiskAdvancement(sessionID, phase, sessionPhaseMap, swarmDispatchCo
     // in-place intent-correction path is the NON-override branch below, whose
     // presence exemption (a session-matching intent KD advances regardless of
     // mtime) stays in force.
-    result = sessionFiles.some(f => pattern.test(f) && getFileMtimeMs(join(knowledgeDir, f)) >= overrideAnchor);
+    let accepted = null;
+    for (const f of sessionFiles) {
+      if (pattern.test(f) && getFileMtimeMs(join(knowledgeDir, f)) >= overrideAnchor) { accepted = f; break; }
+    }
+    result = accepted !== null;
+    if (accepted !== null) acceptEvidence(accepted, getFileMtimeMs(join(knowledgeDir, accepted)), overrideAnchor);
     debug(`Disk check ${getPhaseName(phase)}: override fresh-evidence (since=${overrideAnchor}) → ${result}`);
   } else {
-    result = sessionFiles.some(f => pattern.test(f));
+    const accepted = sessionFiles.find(f => pattern.test(f));
+    result = accepted !== undefined;
+    if (accepted !== undefined) acceptEvidence(accepted, getFileMtimeMs(join(knowledgeDir, accepted)), null);
     debug(`Disk check ${getPhaseName(phase)}: pattern=${pattern}, sessionID=${sessionID}, lookupSIDs=${JSON.stringify(lookupSIDs)} → ${result}`);
   }
   return result;
@@ -5253,7 +5384,8 @@ async function protocolGateServer(input, options) {
       }
       // checkDiskAdvancement applies the full SWARM gate including the
       // override fresh-evidence requirement (registry mtime >= since).
-      if (!checkDiskAdvancement(candidate, STATES.SWARM, sessionPhaseMap, swarmDispatchCount)) {
+      const evidenceBasis = {};
+      if (!checkDiskAdvancement(candidate, STATES.SWARM, sessionPhaseMap, swarmDispatchCount, undefined, evidenceBasis)) {
         // Stall accounting: an advance evaluation ran against the committed
         // queue head and found no fresh evidence. See the commit path — the
         // wedged-queue error fires only after such an evaluation.
@@ -5275,6 +5407,7 @@ async function protocolGateServer(input, options) {
       }
       // The one transition commit owns the phase entry, the marker settle and
       // the record — the queue is authoritative here as at every other site.
+      decision.provenance = walkEvidenceProvenance(evidenceBasis);
       const applied = applyForwardAdvance(candidate, currentPhase, decision);
       if (applied.entered === null) {
         // Defensive: the queue produced no forward target after the gate
@@ -5735,7 +5868,8 @@ async function protocolGateServer(input, options) {
           ["session", sessionID],
           ["from", String(fromPhase)],
           ["to", String(target)],
-          ["queue", `[${remaining.join(",")}]`]
+          ["queue", `[${remaining.join(",")}]`],
+          ...walkProvenanceFields(decision)
         ]);
         debug(`WALK_HOP: ${getPhaseName(fromPhase)} → ${getPhaseName(target)} — queue now ${JSON.stringify(remaining)}`);
         walk = "popped";
@@ -5762,7 +5896,8 @@ async function protocolGateServer(input, options) {
         gateRecordEvent("WALK_COMPLETE", [
           ["session", sessionID],
           ["terminal", "REPORT"],
-          ["kind", "hop"]
+          ["kind", "hop"],
+          ...walkProvenanceFields(decision)
         ]);
         debug(`WALK_COMPLETE: session ${sessionID} reached terminal REPORT by hop`);
         walk = "completed";
@@ -5775,7 +5910,8 @@ async function protocolGateServer(input, options) {
           gateRecordEvent("WALK_COMPLETE", [
             ["session", sessionID],
             ["terminal", "REPORT"],
-            ["kind", kind]
+            ["kind", kind],
+            ...walkProvenanceFields(decision)
           ]);
           debug(`WALK_COMPLETE: session ${sessionID} reached terminal REPORT by ${kind}`);
           walk = "completed";
@@ -5785,7 +5921,8 @@ async function protocolGateServer(input, options) {
             ["reason", decision.clearReason || WALK_CLEAR_REASON.EXHAUSTED],
             ["from", String(fromPhase)],
             ["to", String(target)],
-            ["queue", queueOf(marker)]
+            ["queue", queueOf(marker)],
+            ...walkProvenanceFields(decision)
           ]);
           debug(`WALK_CLEARED: reason=${decision.clearReason} — ${getPhaseName(fromPhase)} → ${getPhaseName(target)}`);
           walk = "cleared";
@@ -5815,7 +5952,10 @@ async function protocolGateServer(input, options) {
         applyForwardAdvance(sessionID, currentPhase, decision);
         return false;
       }
-      if (!(await checkDiskAdvancement(sessionID, currentPhase, sessionPhaseMap, swarmDispatchCount, { verdictRegressedKDs, backwardTransition: handleBackwardTransition }))) {
+      // What the predicate accepted rides back on this basis and into the
+      // decision, so the advance record names the artifact it consumed.
+      const evidenceBasis = {};
+      if (!(await checkDiskAdvancement(sessionID, currentPhase, sessionPhaseMap, swarmDispatchCount, { verdictRegressedKDs, backwardTransition: handleBackwardTransition }, evidenceBasis))) {
         // Stall accounting — see advanceParentSessionFromSwarm above.
         const stalledMarker = getOverrideUntil(sessionPhaseMap, sessionID);
         if (stalledMarker && Array.isArray(stalledMarker.phases) && currentPhase === getOverrideTargetPhase(stalledMarker)) {
@@ -5823,6 +5963,7 @@ async function protocolGateServer(input, options) {
         }
         return false;
       }
+      decision.provenance = walkEvidenceProvenance(evidenceBasis);
 
         // The one transition commit owns enterPhase, the marker settle, the
         // record and the save — see applyForwardAdvance. The sites keep only
@@ -6520,7 +6661,7 @@ if (!(await advanceFromDiskEvidence(sessionID))) {
                   // only the no-walk fallback.
                   const forced = nextForwardPhase(sessionPhaseMap, sessionID, currentPhase, noWalkFallback(currentPhase, true));
                   debug(`SAFETY_OVERRIDE: FORCE ADVANCE — ${currentPhaseName} → ${getPhaseName(forced.target)} after ${currentFailures} stuck failures (outcome=${forced.outcome}, pendingVerification active=${!!pendingVerification.get(sessionID)})`);
-                  applyForwardAdvance(sessionID, currentPhase, forced);
+                  applyForwardAdvance(sessionID, currentPhase, { ...forced, provenance: walkSafetyProvenance(WALK_MECHANISMS.SAFETY_FORCE_ADVANCE, currentFailures) });
                   diskCheckFailures.set(sessionID, 0);
                   phaseRedispatchCount.delete(`${sessionID}:${currentPhase}`);
                   pendingVerification.delete(sessionID);
@@ -6567,7 +6708,7 @@ if (!(await advanceFromDiskEvidence(sessionID))) {
                   }
                   const capped = nextForwardPhase(sessionPhaseMap, sessionID, currentPhase, noWalkFallback(currentPhase, true));
                   debug(`SAFETY_OVERRIDE: REDISPATCH CAP — ${currentPhaseName} phase — ${redispatches} re-dispatches used. Advancing to ${getPhaseName(capped.target)} (outcome=${capped.outcome}, pendingVerification active=${!!pendingVerification.get(sessionID)})`);
-                  applyForwardAdvance(sessionID, currentPhase, capped);
+                  applyForwardAdvance(sessionID, currentPhase, { ...capped, provenance: walkSafetyProvenance(WALK_MECHANISMS.REDISPATCHES_CAP, redispatches) });
                   diskCheckFailures.set(sessionID, 0);
                   phaseRedispatchCount.delete(`${sessionID}:${currentPhase}`);
                   pendingVerification.delete(sessionID);
@@ -6606,7 +6747,7 @@ if (!(await advanceFromDiskEvidence(sessionID))) {
                       debug(`pendingVerification SAFETY: force-advance after ${toolCalls} tool calls — advancing to ${getPhaseName(timedOut.target)} (outcome=${timedOut.outcome}) — expectedPrefixes=${JSON.stringify(pvState.expectedPrefixes)}`);
                       pendingVerification.delete(sessionID);
                       pendingVerificationToolCount.delete(sessionID);
-                      applyForwardAdvance(sessionID, currentPhase, timedOut);
+                      applyForwardAdvance(sessionID, currentPhase, { ...timedOut, provenance: walkSafetyProvenance(WALK_MECHANISMS.PENDING_VERIFICATION_TIMEOUT, toolCalls) });
                       diskCheckFailures.set(sessionID, 0);
                       inFlightDispatches.delete(sessionID);
                     }
