@@ -3192,6 +3192,75 @@ describe("kd-system amend and identity doctrine", () => {
   });
 });
 
+// The three continuity teaching sites keep their own continuity and resume facts
+// and name the loaded kd-system skill as the home of the artifact-identity test.
+// Chosen option: one carrier sentence at each site that names the skill and its
+// section heading, because each site's reader records the continuity value the
+// test decides and reaches the rule through the loaded skill. Plausible
+// alternative: repeat the identity test beside each site's reuse and fresh
+// lists, which would create three homes that drift from the kd-system section.
+// Deciding property: one loaded skill carries the whole test, so the sites name
+// the carrier while the canonicalization vocabulary stays at that one section.
+const CONTINUITY_CARRIER_FACTS = [
+  "artifact-identity test in the loaded `kd-system` skill",
+  "`## Artifact Identity Test`",
+];
+
+const CONTINUITY_CANONICALIZATION_TERMS = ["registry row", "scope delta", "abandoned"];
+
+function continuityTeachingSites() {
+  return [
+    ["swarm template (rendered template)", renderedTemplate("swarm")],
+    [
+      "overseer redispatch",
+      sectionBetween(readAgent("overseer.md"), "### Redispatch Preference Rules", "\n### "),
+    ],
+    [
+      "artisan redispatch",
+      sectionBetween(readAgent("artisan.md"), "### Same-Instance Redispatch", "\n### "),
+    ],
+  ];
+}
+
+describe("continuity teaching sites name the kd-system carrier", () => {
+  it("names the loaded kd-system skill as the artifact-identity carrier at every teaching site", () => {
+    for (const [site, text] of continuityTeachingSites()) {
+      expect(text, `${site} must be readable — an empty read makes the check vacuous`).not.toBe("");
+      expect(
+        missingSectionFacts(text, CONTINUITY_CARRIER_FACTS),
+        `${site} must name the kd-system skill as the identity-test carrier`
+      ).toEqual([]);
+    }
+  });
+
+  it("keeps the canonicalization terms out of the three teaching sites", () => {
+    for (const [site, text] of continuityTeachingSites()) {
+      expect(text, `${site} must be readable — an empty read makes the check vacuous`).not.toBe("");
+      for (const term of CONTINUITY_CANONICALIZATION_TERMS) {
+        expect(
+          text,
+          `${site} must leave the canonicalization term "${term}" to the kd-system skill`
+        ).not.toContain(term);
+      }
+    }
+  });
+
+  it("reds a site that drops the carrier reference or copies a canonicalization term", () => {
+    for (const [site, text] of continuityTeachingSites()) {
+      const stripped = text.split("`## Artifact Identity Test`").join("the identity section");
+      expect(
+        missingSectionFacts(stripped, CONTINUITY_CARRIER_FACTS),
+        `${site} must redden without the carrier reference`
+      ).not.toEqual([]);
+      const copied = `${text}\nThe registry row names the artifact this dispatch reworks.`;
+      expect(
+        CONTINUITY_CANONICALIZATION_TERMS.some((term) => copied.includes(term)),
+        `${site} must redden on a copied canonicalization term`
+      ).toBe(true);
+    }
+  });
+});
+
 describe("Overseer escalation skill grant", () => {
   const overseer = readAgent("overseer.md");
   const allowedSkills = actionEntries(overseer, "skill")
