@@ -81,6 +81,26 @@ The `-gen{N}` suffix is the lifecycle generation from protocol-gate state. Each 
 
 - Runtime KDs live under project-relative `knowledge/` directory
 
+## Amending and Replacing a KD
+
+When a write updates an existing KD, choose the basis by how much of the existing artifact stays valid, and record the basis and the version bump in the write:
+
+- **Amend** when most of the existing artifact stays valid: apply targeted edits, keep the preserved sections intact, and bump the `version` field.
+- **Replace in place** when the majority of the existing artifact is invalid or superseded: write the new content on the same file and bump the `version` field.
+
+Amend and in-place replace share the fixed naming path — `{type}-{descriptive-name}-{session_id}-gen{generation}.md` — so the recorded basis (amend or replace) and the version bump are what distinguish them; a replace lands in place on the same file and creates no duplicate file.
+
+## Artifact Identity Test
+
+Decide dispatch continuity by comparing the dispatched `RESULT KD` against the existing current-session/current-generation artifact:
+
+- Canonicalize both names to the canonical artifact, the SWARM milestone registry row or the PLAN-named artifact path, rather than comparing raw path strings: a path alone cannot carry identity because one artifact can be dispatched under a descriptive name that differs from its registry row or PLAN name, and a superseded or abandoned artifact can still sit at its path.
+- The scope delta is not an identity input: a changed scope does not make a different artifact.
+- Record continuity `same` when a live artifact exists at that canonical name; the dispatch is rework of the existing artifact.
+- Record continuity `fresh: new-task` when the canonical artifact is absent, or when it is explicitly marked abandoned or superseded (`status: superseded`, a non-null `superseded_by`, or a recorded abandonment); the dispatch is a new task.
+
+No plugin state and no new schema field is introduced: the test reads the existing artifact on disk and its frontmatter fields.
+
 ## Pre-Creation Compliance Checklist
 
 Before creating any KD, verify each of these:

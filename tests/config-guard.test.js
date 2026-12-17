@@ -2960,6 +2960,121 @@ describe("rule layers state their rules self-containedly", () => {
   });
 });
 
+// The review gate judges a traceability matrix in which one row can be a
+// curator-owned store write: that write lands in the phase that owns the store,
+// so the row records the route instead of a check this session ran. The gate
+// admits that one row shape and keeps the FAIL standing for every other
+// unchecked or deferred row, because an exemption wide enough to cover
+// unverified work would read as a pass nobody earned. These pins read the two
+// carriers that judge the row and the matrix that states the row vocabulary.
+const DEFERRAL_PROVENANCE_FACTS = [
+  "curator-owned store write",
+  "`Habit Builder`",
+  "`Scribe`",
+  "`EVOLVE`",
+  "`EXTRACT`",
+  "routing note",
+];
+
+// The pointer shapes a review criterion could reintroduce into the region it
+// lands in: a path into another layer, a section anchor, and a "see <sibling>
+// skill for" clause. The layer sweep owns the file-wide predicate; this one
+// narrows it to a single region, so a pointer added there names the region
+// rather than failing the whole file.
+const CRITERION_POINTER =
+  /agents\/[a-z-]+\.md|skills\/[a-z-]+\/SKILL\.md|§|see\s+(?:the\s+)?[a-z]+(?:-[a-z]+)*\s+skill\s+for\b/i;
+
+// A numbered rule from an enforcement list, read as the rule and any wrapped
+// continuation lines up to the next numbered item, blank line, or heading.
+function numberedRule(region, number) {
+  const lines = region.split("\n");
+  const start = lines.findIndex((line) => new RegExp(`^${number}\\. `).test(line));
+  if (start === -1) return "";
+  const body = [lines[start]];
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i].trim() === "" || /^\d+\. /.test(lines[i]) || lines[i].startsWith("#")) break;
+    body.push(lines[i]);
+  }
+  return body.join("\n");
+}
+
+function enforcementRegion(content) {
+  return sectionBetween(content, "### Enforcement Rules", "\n## Gate Locations");
+}
+
+// A rule 4 or rule 6 that states the qualifying row's provenance admits that
+// row and keeps the FAIL for the rest. One that drops a provenance fact, or the
+// FAIL, is the widening this pin exists to catch.
+function deferralRuleFindings(region) {
+  const rule4 = numberedRule(region, 4);
+  const rule6 = numberedRule(region, 6);
+  const findings = [];
+  if (rule4 === "") findings.push("rule 4 is missing");
+  if (rule6 === "") findings.push("rule 6 is missing");
+  if (!rule4.includes("deferred")) findings.push("rule 4 does not name the deferred row status");
+  for (const [rule, label] of [
+    [rule4, "rule 4"],
+    [rule6, "rule 6"],
+  ]) {
+    for (const fact of DEFERRAL_PROVENANCE_FACTS) {
+      if (!rule.includes(fact)) findings.push(`${label} does not name the ${fact}`);
+    }
+    if (!rule.includes("FAIL")) findings.push(`${label} does not state the FAIL`);
+    if (!/every other/i.test(rule)) findings.push(`${label} does not keep the FAIL for every other row`);
+  }
+  return findings;
+}
+
+describe("review-gate deferral provenance", () => {
+  const gates = readRoot(join("skills", "verification-gates", "SKILL.md"));
+  const review = readRoot(join("skills", "code-review-skill", "SKILL.md"));
+  const rules = enforcementRegion(gates);
+  const matrix = sectionBetween(gates, "### Traceability Matrix", "\n### Enforcement Rules");
+  const checklist = sectionBetween(review, "### Testing and Traceability", "\n### ");
+
+  it("admits one qualifying deferred store-write row and keeps the FAIL for every other unchecked row", () => {
+    expect(rules, "verification-gates must carry an Enforcement Rules section").not.toBe("");
+    expect(deferralRuleFindings(rules)).toEqual([]);
+  });
+
+  it("judges that row on the vocabulary the matrix already states", () => {
+    expect(matrix, "verification-gates must carry a Traceability Matrix section").not.toBe("");
+    expect(matrix).toContain("PASS / FAIL / deferred");
+  });
+
+  it("reds a rule that drops one provenance fact or the standing FAIL", () => {
+    for (const fact of DEFERRAL_PROVENANCE_FACTS) {
+      const stripped = rules.split(fact).join("the route");
+      expect(stripped, `the rules must carry ${fact} to strip`).not.toBe(rules);
+      expect(deferralRuleFindings(stripped), `the rules must red without ${fact}`).not.toEqual([]);
+    }
+    const rule6 = numberedRule(rules, 6);
+    const withoutFail = rules.replace(rule6, rule6.split("FAIL").join("verdict"));
+    expect(deferralRuleFindings(withoutFail), "rule 6 must red once the standing FAIL is removed").not.toEqual([]);
+  });
+
+  it("states the same provenance criterion in the review checklist", () => {
+    expect(checklist, "code-review-skill must carry a Testing and Traceability section").not.toBe("");
+    const missing = [...DEFERRAL_PROVENANCE_FACTS, "every other unchecked row is a FAIL"].filter(
+      (fact) => !checklist.includes(fact)
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it("states the criterion in the reviewer's own words", () => {
+    expect(CRITERION_POINTER.test(checklist), `the criterion defers to another layer: ${checklist}`).toBe(false);
+    expect(checklist).not.toContain("curator-managed");
+  });
+
+  it("reds a checklist criterion stripped of a provenance fact", () => {
+    for (const fact of DEFERRAL_PROVENANCE_FACTS) {
+      const stripped = checklist.split(fact).join("the route");
+      expect(stripped, `the checklist must carry ${fact} to strip`).not.toBe(checklist);
+      expect(DEFERRAL_PROVENANCE_FACTS.filter((value) => !stripped.includes(value))).not.toEqual([]);
+    }
+  });
+});
+
 // The escalation route names the skill the Overseer reaches for, so the
 // instruction and the skill allow list are one contract: an instruction the
 // grant does not admit strands the role at the block it is told to handle, and
@@ -2991,6 +3106,158 @@ describe("canonical milestone-scoped impl-KD naming", () => {
   it("keeps the milestone-close timing and the unconditional per-step checkpoint dispatch in place", () => {
     expect(artisan).toContain("one milestone-scoped implementation summary per dispatch");
     expect(artisan).toContain("This dispatch is unconditional");
+  });
+});
+
+// The kd-system skill is the single home for the two rules a dispatcher and a KD
+// writer apply when a dispatch targets an existing artifact: the amend-versus-
+// replace basis for the update, and the artifact-identity test that decides
+// dispatch continuity. Chosen option: state both rules in this one carrier,
+// because the teaching sites in the dispatcher layers keep their own continuity
+// facts and a second home would drift from the canonicalization vocabulary.
+// Plausible alternative: repeat the identity test beside each dispatcher layer's
+// continuity list, which would keep those self-containment pins green while the
+// identity test diverged. Deciding property: one loaded skill carries the whole
+// rule, and the identity test keys on the canonical artifact because a literal
+// path string matches neither a name variant nor a superseded or abandoned file.
+const AMEND_REPLACE_FACTS = [
+  "most of the existing artifact stays valid",
+  "targeted edits",
+  "preserved sections",
+  "bump the `version` field",
+  "when the majority of the existing artifact is invalid or superseded",
+  "record the basis and the version bump",
+  "share the fixed naming path",
+  "in place on the same file",
+  "no duplicate file",
+];
+
+const ARTIFACT_IDENTITY_FACTS = [
+  "`RESULT KD`",
+  "existing current-session/current-generation artifact",
+  "registry row",
+  "PLAN-named artifact path",
+  "a path alone cannot carry identity",
+  "scope delta is not an identity input",
+  "`same`",
+  "`fresh: new-task`",
+  "abandoned",
+  "`status: superseded`",
+  "`superseded_by`",
+];
+
+function kdSkillSection(content, heading) {
+  return sectionBetween(content, heading, "\n## ");
+}
+
+function missingSectionFacts(section, facts) {
+  return facts.filter((fact) => !section.includes(fact));
+}
+
+describe("kd-system amend and identity doctrine", () => {
+  const kdSystem = readRoot(join("skills", "kd-system", "SKILL.md"));
+  const amendSection = kdSkillSection(kdSystem, "## Amending and Replacing a KD");
+  const identitySection = kdSkillSection(kdSystem, "## Artifact Identity Test");
+
+  it("states the amend-versus-replace basis in the amendment section", () => {
+    expect(amendSection, "kd-system must carry the Amending and Replacing a KD section").not.toBe("");
+    expect(missingSectionFacts(amendSection, AMEND_REPLACE_FACTS)).toEqual([]);
+  });
+
+  it("reds the amendment section hollowed of any required fact", () => {
+    expect(amendSection, "the section must be readable — an empty read makes the hollow check vacuous").not.toBe("");
+    for (const fact of AMEND_REPLACE_FACTS) {
+      const hollowed = amendSection.split(fact).join("the write");
+      expect(missingSectionFacts(hollowed, [fact]), `the section must red without ${fact}`).not.toEqual([]);
+    }
+  });
+
+  it("states the artifact-identity test in the identity section", () => {
+    expect(identitySection, "kd-system must carry the Artifact Identity Test section").not.toBe("");
+    expect(missingSectionFacts(identitySection, ARTIFACT_IDENTITY_FACTS)).toEqual([]);
+  });
+
+  it("reds the identity section hollowed of any required fact", () => {
+    expect(identitySection, "the section must be readable — an empty read makes the hollow check vacuous").not.toBe("");
+    for (const fact of ARTIFACT_IDENTITY_FACTS) {
+      const hollowed = identitySection.split(fact).join("the artifact");
+      expect(missingSectionFacts(hollowed, [fact]), `the section must red without ${fact}`).not.toEqual([]);
+    }
+  });
+
+  it("states the canonicalization terms in the identity section", () => {
+    for (const term of ["registry row", "scope delta", "abandoned"]) {
+      expect(identitySection, `the identity section states ${term}`).toContain(term);
+    }
+  });
+});
+
+// The three continuity teaching sites keep their own continuity and resume facts
+// and name the loaded kd-system skill as the home of the artifact-identity test.
+// Chosen option: one carrier sentence at each site that names the skill and its
+// section heading, because each site's reader records the continuity value the
+// test decides and reaches the rule through the loaded skill. Plausible
+// alternative: repeat the identity test beside each site's reuse and fresh
+// lists, which would create three homes that drift from the kd-system section.
+// Deciding property: one loaded skill carries the whole test, so the sites name
+// the carrier while the canonicalization vocabulary stays at that one section.
+const CONTINUITY_CARRIER_FACTS = [
+  "artifact-identity test in the loaded `kd-system` skill",
+  "`## Artifact Identity Test`",
+];
+
+const CONTINUITY_CANONICALIZATION_TERMS = ["registry row", "scope delta", "abandoned"];
+
+function continuityTeachingSites() {
+  return [
+    ["swarm template (rendered template)", renderedTemplate("swarm")],
+    [
+      "overseer redispatch",
+      sectionBetween(readAgent("overseer.md"), "### Redispatch Preference Rules", "\n### "),
+    ],
+    [
+      "artisan redispatch",
+      sectionBetween(readAgent("artisan.md"), "### Same-Instance Redispatch", "\n### "),
+    ],
+  ];
+}
+
+describe("continuity teaching sites name the kd-system carrier", () => {
+  it("names the loaded kd-system skill as the artifact-identity carrier at every teaching site", () => {
+    for (const [site, text] of continuityTeachingSites()) {
+      expect(text, `${site} must be readable — an empty read makes the check vacuous`).not.toBe("");
+      expect(
+        missingSectionFacts(text, CONTINUITY_CARRIER_FACTS),
+        `${site} must name the kd-system skill as the identity-test carrier`
+      ).toEqual([]);
+    }
+  });
+
+  it("keeps the canonicalization terms out of the three teaching sites", () => {
+    for (const [site, text] of continuityTeachingSites()) {
+      expect(text, `${site} must be readable — an empty read makes the check vacuous`).not.toBe("");
+      for (const term of CONTINUITY_CANONICALIZATION_TERMS) {
+        expect(
+          text,
+          `${site} must leave the canonicalization term "${term}" to the kd-system skill`
+        ).not.toContain(term);
+      }
+    }
+  });
+
+  it("reds a site that drops the carrier reference or copies a canonicalization term", () => {
+    for (const [site, text] of continuityTeachingSites()) {
+      const stripped = text.split("`## Artifact Identity Test`").join("the identity section");
+      expect(
+        missingSectionFacts(stripped, CONTINUITY_CARRIER_FACTS),
+        `${site} must redden without the carrier reference`
+      ).not.toEqual([]);
+      const copied = `${text}\nThe registry row names the artifact this dispatch reworks.`;
+      expect(
+        CONTINUITY_CANONICALIZATION_TERMS.some((term) => copied.includes(term)),
+        `${site} must redden on a copied canonicalization term`
+      ).toBe(true);
+    }
   });
 });
 
@@ -3415,6 +3682,77 @@ describe("overseer dispatch-discipline anchors", () => {
   });
 });
 
+// The dispatcher's turn ends where nothing is left for it to send: no dispatch
+// pending, and the next step a disk write another agent owes. A pending dispatch
+// or a walk queue naming the next hop is work done in that same turn, and the
+// queue settles that hop where a stop would otherwise ask permission — that
+// difference is what the clause states, since a reader holding only the halt
+// routes would end the turn at every hop boundary the queue already answers. The
+// halt routes keep their own homes and wording, so this pin also reds if the
+// Entry Point restates one of them.
+const TURN_CRITERIA = [
+  "turn ends when no dispatch is pending and the next step belongs to disk evidence another agent will write",
+  "when a dispatch is pending or the authoritative walk queue names the next hop",
+  "in that same turn and continue",
+  "past a point that would otherwise stop to ask permission",
+];
+const HALT_ROUTE_PHRASES = [
+  "Wait for user input before proceeding.",
+  "hold while awaiting that override",
+  "rewrite-dont-stop",
+];
+
+function entryPointRegion(overseer) {
+  return sectionBetween(overseer, "### Entry Point", "### Status Surface");
+}
+
+function missingTurnCriteria(region) {
+  return TURN_CRITERIA.filter((criterion) => !region.includes(criterion));
+}
+
+describe("entry-point turn criterion", () => {
+  it("ends the turn on no pending dispatch and disk evidence another agent writes", () => {
+    const region = entryPointRegion(readAgent("overseer.md"));
+    expect(region, "overseer.md must carry the Entry Point section").not.toBe("");
+    expect(region, "the Entry Point states where the turn ends").toContain(TURN_CRITERIA[0]);
+  });
+
+  it("continues in the same turn on a pending dispatch or a queue-named hop", () => {
+    const region = entryPointRegion(readAgent("overseer.md"));
+    expect(region, "the Entry Point names both continue conditions").toContain(TURN_CRITERIA[1]);
+    expect(region, "the dispatch happens in that same turn").toContain(TURN_CRITERIA[2]);
+  });
+
+  it("lets the queue settle the step a stop would ask permission for", () => {
+    const region = entryPointRegion(readAgent("overseer.md"));
+    expect(region, "the queue carries the turn past a permission-seeking stop").toContain(TURN_CRITERIA[3]);
+  });
+
+  it("reds a region hollowed of any turn criterion", () => {
+    const region = entryPointRegion(readAgent("overseer.md"));
+    for (const criterion of TURN_CRITERIA) {
+      expect(region, `the region must carry the criterion to strip: ${criterion}`).toContain(criterion);
+      const hollowed = region.replace(criterion, "");
+      expect(missingTurnCriteria(hollowed), `a region hollowed of ${criterion} reds`).toEqual([criterion]);
+    }
+  });
+
+  it("keeps the conduct facts and the raw-request discriminator beside the clause", () => {
+    const region = entryPointRegion(readAgent("overseer.md"));
+    expect(missingEntryPointConductFacts(region), "the Entry Point states the critique conduct").toEqual([]);
+    expect(region, "the raw-request discriminator stays stated").toMatch(TASK_SPECIFICATION);
+    expect(region).toContain("would a downstream agent need these exact words to do its job");
+    expect(unqualifiedCopySentences(region), "the clause states no unqualified copy demand").toEqual([]);
+  });
+
+  it("leaves each halt route in its own section", () => {
+    const region = entryPointRegion(readAgent("overseer.md"));
+    for (const phrase of HALT_ROUTE_PHRASES) {
+      expect(region, `the Entry Point restates ${phrase}`).not.toContain(phrase);
+    }
+  });
+});
+
 // The raw-request rule's axis is the kind of message, not its position: a task
 // specification addressed to the swarm is copied verbatim, a discussion about
 // process becomes its gist, and conduct or status messages are dispositions.
@@ -3778,6 +4116,101 @@ describe("INTENT stop-edit boundary (swarm/57)", () => {
     // intent KD advances regardless of mtime. Reintroducing a freshness gate
     // here would re-open the write→stop stall the advance was added to close.
     expect(gate).toContain("presence exemption (a session-matching intent KD advances regardless of");
+  });
+});
+
+// Under an override walk a hop advances on evidence the phase itself owns: its
+// own KD-prefix artifact, written or edited at or after the hop's anchor. Both
+// prose sites must name that artifact — the serial-execution bullet and the
+// manual-override hop sentence — because a reader who learns only "evidence at
+// or after the anchor" would take any fresh KD for a hop's evidence, while the
+// gate accepts only the artifact the phase's prefix maps to. The three named
+// exceptions and the anchor reversion stay stated beside the rule, so the hop
+// sentence does not read as absolute against the CLEANUP identity check, the
+// terminal SWARM verdict and the later-hop window the walk already carries.
+const HOP_ARTIFACT_TERM = "the phase's own KD-prefix artifact";
+const HOP_ARTIFACT_SYMBOL = "KD_TYPE_PREFIXES";
+
+function phaseTransitionRegion(overseer) {
+  return sectionBetween(overseer, "### Phase Transition Rules", "\n## Delegation Rules");
+}
+
+function serialExecutionBullet(overseer) {
+  return sectionBetween(
+    phaseTransitionRegion(overseer),
+    "- **Serial execution**",
+    "\n- **Verification failure**"
+  );
+}
+
+function manualOverrideHopParagraph(overseer) {
+  return sectionBetween(
+    phaseTransitionRegion(overseer),
+    "**Manual override**",
+    "\nThat rule carries exactly three named exceptions"
+  );
+}
+
+function exceptionParagraph(overseer) {
+  return sectionBetween(
+    phaseTransitionRegion(overseer),
+    "That rule carries exactly three named exceptions",
+    "\nAn omitted phase is skipped"
+  );
+}
+
+function anchorReversionParagraph(overseer) {
+  return sectionBetween(phaseTransitionRegion(overseer), "An omitted phase is skipped", "\nREPORT is the terminal hop");
+}
+
+function missingHopArtifactTerm(region) {
+  return [HOP_ARTIFACT_TERM, HOP_ARTIFACT_SYMBOL].filter((term) => !region.includes(term));
+}
+
+describe("override-walk hop phase term", () => {
+  const overseer = readAgent("overseer.md");
+  const bullet = serialExecutionBullet(overseer);
+  const hop = manualOverrideHopParagraph(overseer);
+  const exceptions = exceptionParagraph(overseer);
+  const reversion = anchorReversionParagraph(overseer);
+
+  it("names the phase's own KD-prefix artifact in the serial-execution bullet", () => {
+    expect(bullet, "overseer.md must carry the serial-execution bullet").not.toBe("");
+    expect(missingHopArtifactTerm(bullet), "the bullet states which artifact advances a hop").toEqual([]);
+  });
+
+  it("names the phase's own KD-prefix artifact in the manual-override hop sentence", () => {
+    expect(hop, "overseer.md must carry the manual-override hop paragraph").not.toBe("");
+    expect(missingHopArtifactTerm(hop), "the hop sentence states which artifact completes a hop").toEqual([]);
+  });
+
+  it("reds either region hollowed of the phase-artifact term", () => {
+    for (const [label, region] of [
+      ["serial-execution bullet", bullet],
+      ["manual-override hop sentence", hop],
+    ]) {
+      expect(region, `the ${label} must carry the term to strip`).toContain(HOP_ARTIFACT_TERM);
+      const hollowed = region.split(HOP_ARTIFACT_TERM).join("evidence");
+      expect(missingHopArtifactTerm(hollowed), `a ${label} hollowed of the term reds`).not.toEqual([]);
+    }
+  });
+
+  it("keeps the three named exceptions, the anchor reversion and the DECOMPOSE dual gate stated", () => {
+    expect(exceptions, "overseer.md must carry the exception paragraph").not.toBe("");
+    expect(reversion, "overseer.md must carry the anchor-reversion paragraph").not.toBe("");
+    for (const fact of [
+      "E1 a terminal SWARM hop completes on the registry's completed verdict alone",
+      "E2 the CLEANUP hop completes on the cleanup KD's identity",
+      "E3 the REPORT terminal hop completes on arrival",
+    ]) {
+      expect(exceptions, `the exception paragraph must keep ${fact}`).toContain(fact);
+    }
+    expect(reversion, "the anchor reversion stays stated").toContain(
+      "the anchor returns to the override instant so an artifact written earlier in the same walk still counts for a later hop"
+    );
+    expect(bullet, "the DECOMPOSE dual-KD gate stays stated").toContain(
+      "dual-KD presence for DECOMPOSE, requiring the plan KD and a parseable milestone registry"
+    );
   });
 });
 

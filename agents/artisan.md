@@ -681,6 +681,8 @@ Frame every redispatch positively: state the expected action (reuse the same ins
 
 Record the continuity choice on every dispatch: the dispatch SCOPE carries `same`, `fresh: new-task` for a first dispatch or a genuinely new task, or `fresh: <class>` naming the failure a re-dispatch recovered from — record the decision itself rather than the handle value. A dispatch that records no value is a dispatcher-discipline finding. Compaction resume is a separate channel: it travels through a short-term memory note (`memory_note`).
 
+Apply the artifact-identity test in the loaded `kd-system` skill under its `## Artifact Identity Test` heading: that section holds the criterion that decides whether the dispatch targets an existing artifact or a new task.
+
 **Unresumable handle** — a handle the host cannot resume reaches you as a dispatch failure, and the failure text carries the class when the host names one. Recover by the named class when the text names one of the three, and record the class in the dispatch SCOPE:
 
 - `session not found` → the handle is dead. Re-dispatch fresh and record `fresh: session-not-found`.

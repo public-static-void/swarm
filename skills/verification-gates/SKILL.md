@@ -51,9 +51,17 @@ A row's evidence is the declared command's literal output or a durable path to t
 1. **Every acceptance criterion** in the SPEC KD must have at least one PASS or FAIL entry in the traceability matrix
 2. **Every code artifact** must trace to at least one requirement — orphan code is a FAIL
 3. **Every plan step** must map to at least one requirement — unplanned work is a FAIL
-4. If any row in the matrix has **unchecked requirements** (neither PASS nor FAIL), the verdict is FAIL
+4. If any row in the matrix has **unchecked requirements** (neither PASS nor FAIL), the verdict is FAIL — except a qualifying
+   deferred store-write row, which stands as recorded and leaves that verdict off itself: its status is `deferred` and its row text
+   names the curator-owned store write, the curator (`Habit Builder` or `Scribe`), the owning phase (`EVOLVE` or `EXTRACT`), and the
+   routing note that the write is deferred by design to that phase and reaches the record through the gate's tools. Every other
+   deferred row, and every row that is neither PASS nor FAIL, keeps the FAIL
 5. The Inspector must verify the matrix is complete before issuing a verdict
-6. A `deferred` row records a named check that was not re-run: it satisfies no criterion, reads as recorded rather than unreviewed, and leaves rule 4's FAIL verdict standing
+6. A `deferred` row records a named check that was not re-run: it satisfies no criterion, reads as recorded rather than unreviewed, and
+   leaves rule 4's FAIL verdict standing. The one exception is a qualifying deferred store-write row: its row text names the
+   curator-owned store write, the curator (`Habit Builder` or `Scribe`), the owning phase (`EVOLVE` or `EXTRACT`), and the routing note
+   that the write is deferred by design to that phase and reaches the record through the gate's tools, and that row stands as recorded
+   with the FAIL off it. Every other deferred row keeps the FAIL
 
 ## Gate Locations
 
