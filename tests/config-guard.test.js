@@ -3109,6 +3109,89 @@ describe("canonical milestone-scoped impl-KD naming", () => {
   });
 });
 
+// The kd-system skill is the single home for the two rules a dispatcher and a KD
+// writer apply when a dispatch targets an existing artifact: the amend-versus-
+// replace basis for the update, and the artifact-identity test that decides
+// dispatch continuity. Chosen option: state both rules in this one carrier,
+// because the teaching sites in the dispatcher layers keep their own continuity
+// facts and a second home would drift from the canonicalization vocabulary.
+// Plausible alternative: repeat the identity test beside each dispatcher layer's
+// continuity list, which would keep those self-containment pins green while the
+// identity test diverged. Deciding property: one loaded skill carries the whole
+// rule, and the identity test keys on the canonical artifact because a literal
+// path string matches neither a name variant nor a superseded or abandoned file.
+const AMEND_REPLACE_FACTS = [
+  "most of the existing artifact stays valid",
+  "targeted edits",
+  "preserved sections",
+  "bump the `version` field",
+  "when the majority of the existing artifact is invalid or superseded",
+  "record the basis and the version bump",
+  "share the fixed naming path",
+  "in place on the same file",
+  "no duplicate file",
+];
+
+const ARTIFACT_IDENTITY_FACTS = [
+  "`RESULT KD`",
+  "existing current-session/current-generation artifact",
+  "registry row",
+  "PLAN-named artifact path",
+  "a path alone cannot carry identity",
+  "scope delta is not an identity input",
+  "`same`",
+  "`fresh: new-task`",
+  "abandoned",
+  "`status: superseded`",
+  "`superseded_by`",
+];
+
+function kdSkillSection(content, heading) {
+  return sectionBetween(content, heading, "\n## ");
+}
+
+function missingSectionFacts(section, facts) {
+  return facts.filter((fact) => !section.includes(fact));
+}
+
+describe("kd-system amend and identity doctrine", () => {
+  const kdSystem = readRoot(join("skills", "kd-system", "SKILL.md"));
+  const amendSection = kdSkillSection(kdSystem, "## Amending and Replacing a KD");
+  const identitySection = kdSkillSection(kdSystem, "## Artifact Identity Test");
+
+  it("states the amend-versus-replace basis in the amendment section", () => {
+    expect(amendSection, "kd-system must carry the Amending and Replacing a KD section").not.toBe("");
+    expect(missingSectionFacts(amendSection, AMEND_REPLACE_FACTS)).toEqual([]);
+  });
+
+  it("reds the amendment section hollowed of any required fact", () => {
+    expect(amendSection, "the section must be readable — an empty read makes the hollow check vacuous").not.toBe("");
+    for (const fact of AMEND_REPLACE_FACTS) {
+      const hollowed = amendSection.split(fact).join("the write");
+      expect(missingSectionFacts(hollowed, [fact]), `the section must red without ${fact}`).not.toEqual([]);
+    }
+  });
+
+  it("states the artifact-identity test in the identity section", () => {
+    expect(identitySection, "kd-system must carry the Artifact Identity Test section").not.toBe("");
+    expect(missingSectionFacts(identitySection, ARTIFACT_IDENTITY_FACTS)).toEqual([]);
+  });
+
+  it("reds the identity section hollowed of any required fact", () => {
+    expect(identitySection, "the section must be readable — an empty read makes the hollow check vacuous").not.toBe("");
+    for (const fact of ARTIFACT_IDENTITY_FACTS) {
+      const hollowed = identitySection.split(fact).join("the artifact");
+      expect(missingSectionFacts(hollowed, [fact]), `the section must red without ${fact}`).not.toEqual([]);
+    }
+  });
+
+  it("states the canonicalization terms in the identity section", () => {
+    for (const term of ["registry row", "scope delta", "abandoned"]) {
+      expect(identitySection, `the identity section states ${term}`).toContain(term);
+    }
+  });
+});
+
 describe("Overseer escalation skill grant", () => {
   const overseer = readAgent("overseer.md");
   const allowedSkills = actionEntries(overseer, "skill")
