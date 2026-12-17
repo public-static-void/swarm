@@ -3530,6 +3530,77 @@ describe("overseer dispatch-discipline anchors", () => {
   });
 });
 
+// The dispatcher's turn ends where nothing is left for it to send: no dispatch
+// pending, and the next step a disk write another agent owes. A pending dispatch
+// or a walk queue naming the next hop is work done in that same turn, and the
+// queue settles that hop where a stop would otherwise ask permission — that
+// difference is what the clause states, since a reader holding only the halt
+// routes would end the turn at every hop boundary the queue already answers. The
+// halt routes keep their own homes and wording, so this pin also reds if the
+// Entry Point restates one of them.
+const TURN_CRITERIA = [
+  "turn ends when no dispatch is pending and the next step belongs to disk evidence another agent will write",
+  "when a dispatch is pending or the authoritative walk queue names the next hop",
+  "in that same turn and continue",
+  "past a point that would otherwise stop to ask permission",
+];
+const HALT_ROUTE_PHRASES = [
+  "Wait for user input before proceeding.",
+  "hold while awaiting that override",
+  "rewrite-dont-stop",
+];
+
+function entryPointRegion(overseer) {
+  return sectionBetween(overseer, "### Entry Point", "### Status Surface");
+}
+
+function missingTurnCriteria(region) {
+  return TURN_CRITERIA.filter((criterion) => !region.includes(criterion));
+}
+
+describe("entry-point turn criterion", () => {
+  it("ends the turn on no pending dispatch and disk evidence another agent writes", () => {
+    const region = entryPointRegion(readAgent("overseer.md"));
+    expect(region, "overseer.md must carry the Entry Point section").not.toBe("");
+    expect(region, "the Entry Point states where the turn ends").toContain(TURN_CRITERIA[0]);
+  });
+
+  it("continues in the same turn on a pending dispatch or a queue-named hop", () => {
+    const region = entryPointRegion(readAgent("overseer.md"));
+    expect(region, "the Entry Point names both continue conditions").toContain(TURN_CRITERIA[1]);
+    expect(region, "the dispatch happens in that same turn").toContain(TURN_CRITERIA[2]);
+  });
+
+  it("lets the queue settle the step a stop would ask permission for", () => {
+    const region = entryPointRegion(readAgent("overseer.md"));
+    expect(region, "the queue carries the turn past a permission-seeking stop").toContain(TURN_CRITERIA[3]);
+  });
+
+  it("reds a region hollowed of any turn criterion", () => {
+    const region = entryPointRegion(readAgent("overseer.md"));
+    for (const criterion of TURN_CRITERIA) {
+      expect(region, `the region must carry the criterion to strip: ${criterion}`).toContain(criterion);
+      const hollowed = region.replace(criterion, "");
+      expect(missingTurnCriteria(hollowed), `a region hollowed of ${criterion} reds`).toEqual([criterion]);
+    }
+  });
+
+  it("keeps the conduct facts and the raw-request discriminator beside the clause", () => {
+    const region = entryPointRegion(readAgent("overseer.md"));
+    expect(missingEntryPointConductFacts(region), "the Entry Point states the critique conduct").toEqual([]);
+    expect(region, "the raw-request discriminator stays stated").toMatch(TASK_SPECIFICATION);
+    expect(region).toContain("would a downstream agent need these exact words to do its job");
+    expect(unqualifiedCopySentences(region), "the clause states no unqualified copy demand").toEqual([]);
+  });
+
+  it("leaves each halt route in its own section", () => {
+    const region = entryPointRegion(readAgent("overseer.md"));
+    for (const phrase of HALT_ROUTE_PHRASES) {
+      expect(region, `the Entry Point restates ${phrase}`).not.toContain(phrase);
+    }
+  });
+});
+
 // The raw-request rule's axis is the kind of message, not its position: a task
 // specification addressed to the swarm is copied verbatim, a discussion about
 // process becomes its gist, and conduct or status messages are dispositions.
