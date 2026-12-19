@@ -50,6 +50,8 @@ The swarm divides the work of a software lifecycle into focused roles. Each resp
 
 Permissions are limited by design. Only the Overseer and the Artisan hold the `subagent` tool — delegation is a fixed lifecycle channel, not a general capability. When a denial blocks a task, the affected agent stops, documents the gap, and escalates to the Overseer, who re-dispatches the correct owner. Permissions are the enforcement of the division of labor, not a gap to be widened: keeping permissions tight is what makes the architecture verifiable.
 
+The permission model itself — the whitelist the harness enforces, the loop that settles a missing allowance across lifecycles, role grants against lifecycle lists, and how a denial reads — lives in one home, the `permission-model` skill at `skills/permission-model/SKILL.md`.
+
 ## Plugins Enforce the Architecture Structurally
 
 Behavioral rules alone are not robust enough — the swarm's plugins enforce the architecture as structural constraints:
