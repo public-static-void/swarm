@@ -7551,3 +7551,171 @@ describe("moving-tree guidance sites", () => {
     }
   });
 });
+
+// The permission model has one home: the `permission-model` skill. Five facts
+// live there — the whitelist the harness enforces, the loop that settles a
+// missing allowance across lifecycles, the distinction between role grants and
+// lifecycle lists, the compound-command denial semantics, and the procedure any
+// role follows for a missing grant. The README keeps its short architectural
+// statement and points at that home, and the five roles that load the skill
+// carry the grant by name. Chosen option: one skill carries the model and the
+// README links it. Plausible alternative: restate the loop in the README beside
+// the architectural statement, which would give the model a second home free to
+// drift from the skill. Deciding property: the roles load the skill, so the
+// skill is the carrier every reader reaches and the README stays an architecture
+// overview.
+const PERMISSION_MODEL_SKILL = "permission-model";
+const PERMISSION_MODEL_PATH = join("skills", PERMISSION_MODEL_SKILL, "SKILL.md");
+const PERMISSION_MODEL_GRANTED_ROLES = [
+  "overseer.md",
+  "habit-builder.md",
+  "artisan.md",
+  "inspector.md",
+  "committer.md",
+];
+const PERMISSION_MODEL_SECTIONS = [
+  {
+    heading: "## The Whitelist",
+    facts: ["Deny by default", "Allow gradually", "cannot be exhaustive", "whitelist"],
+  },
+  {
+    heading: "## The Missing-Grant Loop",
+    facts: [
+      "process friction",
+      "Habit Builder",
+      "issue tool",
+      "injected into the Overseer's INTENT",
+      "Permit",
+      "Deny",
+      "arbitrary code execution, arbitrary deletion",
+    ],
+  },
+  {
+    heading: "## Role Grants and Lifecycle Lists",
+    facts: ["Role grants", "Lifecycle lists", "Across lifecycles", "phase by phase", "neither is derived from the other"],
+  },
+  {
+    heading: "## Compound Shell Commands",
+    facts: ["denied as a unit", "every segment is allowed", "names the segment that was denied", "what to do instead", "`workdir`"],
+  },
+  {
+    heading: "## Missing-Grant Procedure",
+    facts: ["Read the denial", "dedicated tool", "Record the friction", "process-friction row", "observed allow or deny outcome", "Load the `escalation-protocol` skill"],
+  },
+];
+
+// The loop's own step wording and section names: the sweep below holds each one
+// to the skill, so the loop cannot take up a second home in a carrier that
+// loads without the task.
+const PERMISSION_MODEL_LOOP_HOME_TERMS = [
+  "Missing-Grant Loop",
+  "Missing-Grant Procedure",
+  "injected into the Overseer's INTENT",
+];
+
+function permissionModelSectionFindings(content) {
+  const findings = [];
+  for (const { heading, facts } of PERMISSION_MODEL_SECTIONS) {
+    const section = sectionBetween(content, heading, "\n## ");
+    if (section === "") {
+      findings.push(`permission-model skill carries no "${heading}" section`);
+      continue;
+    }
+    for (const fact of facts) {
+      if (!section.includes(fact)) findings.push(`${heading} omits "${fact}"`);
+    }
+  }
+  return findings;
+}
+
+function permissionModelGrantFindings(read = readAgent) {
+  const findings = [];
+  for (const role of PERMISSION_MODEL_GRANTED_ROLES) {
+    const grants = actionEntries(read(role), "skill")
+      .filter((entry) => entry.mode === "allow")
+      .map((entry) => entry.pattern);
+    if (!grants.includes(PERMISSION_MODEL_SKILL)) {
+      findings.push(`${role} carries no skill grant for ${PERMISSION_MODEL_SKILL}`);
+    }
+  }
+  return findings;
+}
+
+function permissionModelLoopHomeFindings(sites) {
+  const findings = [];
+  for (const [site, content] of sites) {
+    for (const term of PERMISSION_MODEL_LOOP_HOME_TERMS) {
+      if (content.includes(term)) findings.push(`${site} restates the permission loop's "${term}"`);
+    }
+  }
+  return findings;
+}
+
+describe("permission model home and role grants", () => {
+  const skillPath = join(ROOT, PERMISSION_MODEL_PATH);
+  const skill = existsSync(skillPath) ? readRoot(PERMISSION_MODEL_PATH) : "";
+
+  it("carries the model in the permission-model skill", () => {
+    expect(skill, "the permission-model skill must exist on disk").not.toBe("");
+    expect(skill).toMatch(/^name:\s*permission-model\s*$/m);
+    expect(skill.slice(0, skill.indexOf("\n---", 3))).toContain("description:");
+    expect(permissionModelSectionFindings(skill)).toEqual([]);
+  });
+
+  it("reds each section hollowed of its facts", () => {
+    expect(skill, "the skill must be readable — an empty read makes the hollow check vacuous").not.toBe("");
+    for (const { heading, facts } of PERMISSION_MODEL_SECTIONS) {
+      const section = sectionBetween(skill, heading, "\n## ");
+      expect(section, `the skill must carry the "${heading}" section`).not.toBe("");
+      for (const fact of facts) {
+        const hollowed = section.split(fact).join("the rule");
+        expect(hollowed, `"${fact}" must appear in ${heading} to strip`).not.toEqual(section);
+        const hollowedSkill = skill.replace(section, hollowed);
+        expect(
+          permissionModelSectionFindings(hollowedSkill),
+          `${heading} must red without "${fact}"`
+        ).toContain(`${heading} omits "${fact}"`);
+      }
+    }
+  });
+
+  it("grants the skill by name to the five roles that load it", () => {
+    expect(permissionModelGrantFindings()).toEqual([]);
+  });
+
+  it("reds a role whose grant for the skill is dropped", () => {
+    for (const role of PERMISSION_MODEL_GRANTED_ROLES) {
+      const content = readAgent(role);
+      const stripped = content.replace(
+        /  - action: skill\n\s*resource: "permission-model"\n\s*effect: allow\n/,
+        ""
+      );
+      expect(stripped, `${role} must carry the grant to strip`).not.toBe(content);
+      expect(permissionModelGrantFindings((file) => (file === role ? stripped : readAgent(file)))).toEqual([
+        `${role} carries no skill grant for ${PERMISSION_MODEL_SKILL}`,
+      ]);
+    }
+  });
+
+  it("keeps the README statement and points at the skill", () => {
+    const readme = readRoot("README.md");
+    expect(readme).toContain("Permissions are limited by design");
+    expect(readme).toContain(PERMISSION_MODEL_SKILL);
+    expect(readme).toContain(PERMISSION_MODEL_PATH);
+  });
+
+  it("keeps the loop in the skill alone", () => {
+    const sites = [
+      ["README.md", readRoot("README.md")],
+      ["AGENTS.md", readRoot("AGENTS.md")],
+      ...agentFiles().map((file) => [`agents/${file}`, readAgent(file)]),
+    ];
+    expect(permissionModelLoopHomeFindings(sites)).toEqual([]);
+    const offender = permissionModelLoopHomeFindings([
+      ["README.md", `${readRoot("README.md")}\ninjected into the Overseer's INTENT`],
+    ]);
+    expect(offender).toEqual([
+      `README.md restates the permission loop's "injected into the Overseer's INTENT"`,
+    ]);
+  });
+});
