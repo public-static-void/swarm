@@ -316,8 +316,8 @@ function storeDirFor(kind, storeRoot) {
 // `issue_write`/`issue_update`/`issue_move` handlers gate on this set). Every
 // agent role reads through `issue_read`; non-agent callers are refused before
 // any store access. The executor checks this set before any store mutation
-// and both descriptions advertise it, so the advertised reach never exceeds
-// the enforced one.
+// and each write handler's description advertises it, so the advertised reach
+// never exceeds the enforced one.
 const ISSUE_CURATORS = ["habit-builder"];
 const ISSUE_CURATOR_LABEL = "Habit Builder";
 
@@ -2463,22 +2463,22 @@ async function knowledgeGateServer(input, options) {
         }
       },
       issue_read: {
-        description: "Read an issue from the store named by scope (project|generic|swarm). Only Habit Builder may read — the role that curates the issue stores; callers outside that set are refused before any store access. Args: id (number, required), scope (required project|generic|swarm — the store to search), project_name (optional — overrides the project subfolder when scope is project). Reads the issue file from the scope's store and returns the full issue (frontmatter fields plus body sections: Description, Source KD Reference, Recommended Fix, Acceptance Criteria, Resolution). Returns the issue object or { error }.",
+        description: "Read an issue from the store named by scope (project|generic|swarm). Every agent role may read — the issue stores are read through this gate tool; non-agent callers are refused before any store access. Args: id (number, required), scope (required project|generic|swarm — the store to search), project_name (optional — overrides the project subfolder when scope is project). Reads the issue file from the scope's store and returns the full issue (frontmatter fields plus body sections: Description, Source KD Reference, Recommended Fix, Acceptance Criteria, Resolution). Returns the issue object or { error }.",
         args: V2_SCHEMAS.issue_read,
         async execute(args, context) {
           const { id, scope, project_name } = args;
           const agent = (context.agent || sessionAgentMap.get(context.sessionID) || "").toLowerCase();
 
           // Authorization precedes argument validation and every store access:
-          // a caller outside the curator set learns nothing about the store,
-          // not even which ids exist.
-          if (!isIssueCurator(agent)) {
+          // a non-agent caller learns nothing about the store, not even which
+          // ids exist. Every agent role is admitted to read.
+          if (!isAgentRole(agent)) {
             const store = scope || "(unspecified)";
             const caller = agent || "unknown";
             gateRecordEvent(
               "ISSUE_READ_REFUSED",
               [["agent", caller], ["store", store]],
-              "caller outside the curator set",
+              "caller is not an agent role",
               `issue_read_refused|${caller}|${store}`
             );
             return JSON.stringify({

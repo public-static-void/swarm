@@ -2833,14 +2833,14 @@ Body`;
       expect(typeof hooks.tool.issue_read.execute).toBe("function");
     });
 
-    it("advertises the curator set at both registration sites", async () => {
-      expect(hooks.tool.issue_read.description).not.toContain("Any agent may read");
-      expect(hooks.tool.issue_read.description).toContain("Habit Builder");
+    it("advertises agent-role admission at both registration sites", async () => {
+      expect(hooks.tool.issue_read.description).toContain("Every agent role may read");
+      expect(hooks.tool.issue_read.description).toContain("non-agent callers are refused");
 
       const output = { description: "orig", parameters: { type: "object", properties: {} } };
       await hooks["tool.definition"]({ toolID: "issue_read" }, output);
-      expect(output.description).not.toContain("Any agent may read");
-      expect(output.description).toContain("Habit Builder");
+      expect(output.description).toContain("Every agent role may read");
+      expect(output.description).toContain("non-agent callers are refused");
     });
 
     it("returns the full issue content for a Habit Builder caller", async () => {
@@ -2866,33 +2866,77 @@ Body`;
       expect(parsed.body).toContain("## Acceptance Criteria");
     });
 
-    it("refuses a non-curator caller and returns no issue content", async () => {
+    it("refuses a non-agent caller and returns no issue content", async () => {
       await seedIssue(2);
       const result = await hooks.tool.issue_read.execute(
         { id: 2, scope: "swarm" },
-        { agent: "artisan", sessionID: "artisan-session" }
+        { agent: "visitor", sessionID: "visitor-session" }
       );
       const parsed = JSON.parse(result);
       // The refusal names both the caller and the store it asked for.
-      expect(parsed.error).toContain("artisan");
+      expect(parsed.error).toContain("visitor");
       expect(parsed.error).toContain("swarm");
       expect(parsed.title).toBeUndefined();
       expect(parsed.body).toBeUndefined();
     });
 
-    it("refuses a non-curator before the existence check, so ids cannot be probed", async () => {
+    it("refuses a non-agent caller before the existence check, so ids cannot be probed", async () => {
       await seedIssue(11);
       const absent = JSON.parse(await hooks.tool.issue_read.execute(
         { id: 999, scope: "swarm" },
-        { agent: "artisan", sessionID: "artisan-session" }
+        { agent: "visitor", sessionID: "visitor-session" }
       ));
       const present = JSON.parse(await hooks.tool.issue_read.execute(
         { id: 11, scope: "swarm" },
-        { agent: "artisan", sessionID: "artisan-session" }
+        { agent: "visitor", sessionID: "visitor-session" }
       ));
       // Present and absent ids are indistinguishable: the refusal lands first.
       expect(absent.error).toBe(present.error);
       expect(absent.error).not.toContain("not found");
+    });
+
+    it("admits every agent role through issue_read", async () => {
+      await seedIssue(1);
+      const roles = [
+        "overseer", "scribe", "analyzer", "artisan", "inspector",
+        "committer", "explorer", "pathfinder", "spec-weaver", "habit-builder"
+      ];
+      for (const role of roles) {
+        const parsed = JSON.parse(await hooks.tool.issue_read.execute(
+          { id: 1, scope: "swarm" },
+          { agent: role, sessionID: `${role}-session` }
+        ));
+        expect(parsed.error, `${role} is admitted`).toBeUndefined();
+        expect(parsed.title, `${role} reads the issue`).toBe("Read seed 1");
+      }
+    });
+
+    it("leaves issue_write, issue_update and issue_move curator-only for every other agent role", async () => {
+      await seedIssue(1);
+      const roles = [
+        "overseer", "scribe", "analyzer", "artisan", "inspector",
+        "committer", "explorer", "pathfinder", "spec-weaver"
+      ];
+      for (const role of roles) {
+        const writeRefusal = JSON.parse(await hooks.tool.issue_write.execute(
+          { issue: { title: "Refused", severity: "low", created: "2026-08-16", session: "ses_test", scope: "swarm" } },
+          { agent: role, sessionID: `${role}-session` }
+        ));
+        expect(writeRefusal.error, `${role} cannot write`).toBe(`Only Habit Builder agent has permission to write issues. Called by: ${role}`);
+        const updateRefusal = JSON.parse(await hooks.tool.issue_update.execute(
+          { id: 1, scope: "swarm", changes: { status: "resolved" } },
+          { agent: role, sessionID: `${role}-session` }
+        ));
+        expect(updateRefusal.error, `${role} cannot update`).toBe(`Only Habit Builder agent has permission to update issues. Called by: ${role}`);
+        const moveRefusal = JSON.parse(await hooks.tool.issue_move.execute(
+          { id: 1, from_scope: "swarm", to_scope: "project" },
+          { agent: role, sessionID: `${role}-session` }
+        ));
+        expect(moveRefusal.error, `${role} cannot move`).toBe(`Only Habit Builder has permission to move issues. Called by: ${role}`);
+      }
+      // The refused writes leave the seeded record untouched and add no file.
+      expect(readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8")).toMatch(/^status: open$/m);
+      expect(readdirSync(ISSUES_DIR).filter(f => f.startsWith("issue-"))).toEqual(["issue-1.md"]);
     });
 
     it("records one always-on ISSUE_READ_REFUSED line for a repeated identical refusal", async () => {
@@ -2904,7 +2948,7 @@ Body`;
         for (let i = 0; i < 2; i++) {
           await hooks.tool.issue_read.execute(
             { id: 7, scope: "generic" },
-            { agent: "scribe", sessionID: "scribe-session" }
+            { agent: "visitor", sessionID: "visitor-session" }
           );
         }
         const appended = readFileSync(KG_TEMP_LOG_FILE, "utf8").slice(before.length);
@@ -2912,7 +2956,7 @@ Body`;
         // Always-on: the line lands with DEBUG off, and the dedupe key keeps a
         // repeated identical call to one line.
         expect(refusalLines).toHaveLength(1);
-        expect(refusalLines[0]).toContain("agent=scribe");
+        expect(refusalLines[0]).toContain("agent=visitor");
         expect(refusalLines[0]).toContain("store=generic");
       } finally {
         if (priorDebug === undefined) delete process.env.KNOWLEDGE_GATE_DEBUG;
