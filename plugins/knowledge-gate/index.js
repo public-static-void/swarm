@@ -956,6 +956,13 @@ function issueNumericId(issue) {
   return Number.isNaN(num) ? Number.MAX_SAFE_INTEGER : num;
 }
 
+// Injected issue line shared by both injection builders: one line carrying
+// the disposition and its provenance beside the title, with `none` defaults
+// when the record has no recommendation so the shape stays stable.
+function formatInjectedIssueLine(issue) {
+  return `- [${issue.scope}/${issue.id}] (${issue.severity}) ${issue.title} — assigned to ${issue.assigned_to || "unassigned"} — disposition: ${issue.recommendation || "none"} [recommended by: ${issue.recommended_by || "none"}]`;
+}
+
 // Bounded injection: positive integer → first N issues in the given
 // (already severity-sorted) order; undefined/0/invalid → no cap. Shared by
 // scanOpenIssues({ cap }) and the overseer branch's env-derived cap.
@@ -3161,9 +3168,7 @@ async function knowledgeGateServer(input, options) {
         // correct store via issue_update.
         const mergedIssues = scanOpenIssuesWorkspaceAware();
         if (mergedIssues.length > 0) {
-          const issueSummary = mergedIssues.map(i =>
-            `- [${i.scope}/${i.id}] (${i.severity}) ${i.title} — assigned to ${i.assigned_to || "unassigned"}`
-          ).join("\n");
+          const issueSummary = mergedIssues.map(formatInjectedIssueLine).join("\n");
           output.system.push(
             `[Knowledge Gate] Open issues detected:\n${issueSummary}\n` +
             `Apply the Close Issues step (agents/habit-builder.md step 6): for each open issue ` +
@@ -3199,9 +3204,7 @@ async function knowledgeGateServer(input, options) {
         const phase = readLifecyclePhase(sessionID);
         debug(`systemTransform: Overseer issue scan — scanned=${scanned.length} filtered=${filtered.length} capped=${capped.length} injected=${injected} phase=${phase ?? "unknown"}`);
         if (injected > 0) {
-          const issueSummary = capped.map(i =>
-            `- [${i.scope}/${i.id}] (${i.severity}) ${i.title} — assigned to ${i.assigned_to || "unassigned"}`
-          ).join("\n");
+          const issueSummary = capped.map(formatInjectedIssueLine).join("\n");
           // The machine-checkable marker line starts the injected block.
           // {count} equals the number of lines actually injected (post
           // audience-filter/cap) so an INTENT KD transcription can be verified

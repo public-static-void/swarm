@@ -892,10 +892,61 @@ Body`;
 
         const hint = intentHint(output);
         expect(hint).toBeTruthy();
-        expect(hint).toContain("- [swarm/ISSUE-002] (medium) Format check issue — assigned to inspector");
+        expect(hint).toContain("- [swarm/ISSUE-002] (medium) Format check issue — assigned to inspector — disposition: none [recommended by: none]");
         // No phase state for this session: the snapshot lands, the directive
         // stays suppressed because the phase is unknown.
         expect(hint).not.toContain("Triage Notes");
+      });
+
+      it("carries the disposition and recommendation provenance beside the title on one line", async () => {
+        writeEntries(ISSUES_DIR, [
+          addIssueFile(6, {
+            severity: "medium",
+            title: "Disposition item",
+            assigned_to: "habit-builder",
+            recommended_by: "user",
+            recommendation: "Fix the gate login first"
+          })
+        ]);
+
+        const output = { system: [] };
+        await hooks["experimental.chat.system.transform"](
+          { sessionID: "test-session", agent: "overseer" },
+          output
+        );
+
+        const hint = intentHint(output);
+        // The suffix rides the same single line as the title; the marker line
+        // keeps counting the injected issue lines.
+        expect(hint).toContain("<!-- issues-snapshot v1: 2 open, stable order -->");
+        const itemLines = hint.split("\n").filter(l => l.includes("Disposition item"));
+        expect(itemLines).toContain(
+          "- [swarm/ISSUE-006] (medium) Disposition item — assigned to habit-builder — disposition: Fix the gate login first [recommended by: user]"
+        );
+        expect(itemLines.every(l => l.includes(" — disposition: Fix the gate login first [recommended by: user]"))).toBe(true);
+      });
+
+      it("includes the disposition suffix in the habit-builder EVOLVE summary", async () => {
+        writeEntries(ISSUES_DIR, [
+          addIssueFile(7, {
+            severity: "low",
+            title: "Habit disposition item",
+            assigned_to: "habit-builder",
+            recommended_by: "user",
+            recommendation: "Close after review"
+          })
+        ]);
+
+        const output = { system: [] };
+        await hooks["experimental.chat.system.transform"](
+          { sessionID: "test-session", agent: "habit-builder" },
+          output
+        );
+
+        const closeHint = output.system.find(s => s.includes("Open issues detected"));
+        expect(closeHint).toContain(
+          "- [swarm/ISSUE-007] (low) Habit disposition item — assigned to habit-builder — disposition: Close after review [recommended by: user]"
+        );
       });
 
       it("emits the directive at INTENT and omits it at a non-INTENT phase", async () => {
@@ -1015,7 +1066,7 @@ Body`;
 
         const hint = intentHint(output);
         expect(hint).toBeTruthy();
-        expect(hint).toContain("— assigned to unassigned");
+        expect(hint).toContain("— assigned to unassigned — disposition: none [recommended by: none]");
       });
 
       it("injects issues ordered by severity rank and ascending numeric id", async () => {
@@ -1044,16 +1095,16 @@ Body`;
         // Workspace-aware: config dir scans swarm+generic only (2 stores),
         // so each issue appears twice, interleaved within each severity group.
         expect(issueLines).toEqual([
-          "- [swarm/ISSUE-002] (high) High A — assigned to habit-builder",
-          "- [generic/ISSUE-002] (high) High A — assigned to habit-builder",
-          "- [swarm/ISSUE-004] (high) High B — assigned to habit-builder",
-          "- [generic/ISSUE-004] (high) High B — assigned to habit-builder",
-          "- [swarm/ISSUE-003] (medium) Medium C — assigned to habit-builder",
-          "- [generic/ISSUE-003] (medium) Medium C — assigned to habit-builder",
-          "- [swarm/ISSUE-001] (low) Low D — assigned to habit-builder",
-          "- [generic/ISSUE-001] (low) Low D — assigned to habit-builder",
-          "- [swarm/ISSUE-005] (low) Low E — assigned to habit-builder",
-          "- [generic/ISSUE-005] (low) Low E — assigned to habit-builder"
+          "- [swarm/ISSUE-002] (high) High A — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [generic/ISSUE-002] (high) High A — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [swarm/ISSUE-004] (high) High B — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [generic/ISSUE-004] (high) High B — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [swarm/ISSUE-003] (medium) Medium C — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [generic/ISSUE-003] (medium) Medium C — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [swarm/ISSUE-001] (low) Low D — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [generic/ISSUE-001] (low) Low D — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [swarm/ISSUE-005] (low) Low E — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [generic/ISSUE-005] (low) Low E — assigned to habit-builder — disposition: none [recommended by: none]"
         ]);
       });
     });
@@ -1175,7 +1226,7 @@ Body`;
         expect(lines).toHaveLength(4);
         expect(hint).toContain("Inspector item");
         expect(hint).toContain("Ownerless item");
-        expect(hint).toContain("— assigned to unassigned");
+        expect(hint).toContain("— assigned to unassigned — disposition: none [recommended by: none]");
         expect(hint).not.toContain("Permission item");
         expect(hint).not.toContain("Harness item");
       });
@@ -1388,7 +1439,7 @@ Body`;
         const closeHint = output.system.find(s => s.includes("Open issues detected"));
         expect(closeHint).toBeTruthy();
         // [scope/id] line format, Close Issues step intact, resolved excluded
-        expect(closeHint).toContain("- [swarm/ISSUE-001] (medium) Open issue A — assigned to habit-builder");
+        expect(closeHint).toContain("- [swarm/ISSUE-001] (medium) Open issue A — assigned to habit-builder — disposition: none [recommended by: none]");
         expect(closeHint).toContain("Close Issues");
         expect(closeHint).not.toContain("Closed issue B");
         // The marker line is overseer-only — never in the EVOLVE block
