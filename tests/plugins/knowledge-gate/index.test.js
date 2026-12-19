@@ -2226,6 +2226,17 @@ Body`;
       expect(result.id).toBe(7);
       expect(existsSync(join(ISSUES_DIR, "issue-7.md"))).toBe(true);
     });
+
+    it("rejects an unknown issue key by name with no file written", async () => {
+      const result = await hooks.tool.issue_write.execute(
+        { issue: issueFor({ body: "Heading-only content that would be dropped" }) },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      );
+      const parsed = JSON.parse(result);
+      expect(parsed.error).toContain("body");
+      expect(parsed.error).toContain("Unknown issue key");
+      expect(readdirSync(ISSUES_DIR).filter(f => f.startsWith("issue-"))).toHaveLength(0);
+    });
   });
 
   describe("issue_update tool (registered execute)", () => {
@@ -2362,6 +2373,49 @@ Body`;
       );
       const raw = readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8");
       expect(raw).toContain("pathfinder");
+    });
+
+    it("updates severity and the frontmatter change is visible through issue_read", async () => {
+      await seedIssue(1);
+      const result = JSON.parse(await hooks.tool.issue_update.execute(
+        { id: 1, scope: "swarm", changes: { severity: "low" } },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(result.error).toBeUndefined();
+      const raw = readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8");
+      expect(raw).toMatch(/^severity: low$/m);
+      const read = JSON.parse(await hooks.tool.issue_read.execute(
+        { id: 1, scope: "swarm" },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(read.severity).toBe("low");
+    });
+
+    it("rejects an invalid severity value with no file modified", async () => {
+      await seedIssue(1);
+      const before = readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8");
+      const result = await hooks.tool.issue_update.execute(
+        { id: 1, scope: "swarm", changes: { severity: "critical" } },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      );
+      expect(JSON.parse(result).error).toContain("severity");
+      expect(readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8")).toBe(before);
+    });
+
+    it("updates tags through the derived mutable field set", async () => {
+      await seedIssue(1);
+      const result = JSON.parse(await hooks.tool.issue_update.execute(
+        { id: 1, scope: "swarm", changes: { tags: ["issue", "schema"] } },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(result.error).toBeUndefined();
+      const raw = readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8");
+      expect(raw).toMatch(/^tags: \[issue, schema\]$/m);
+      const read = JSON.parse(await hooks.tool.issue_read.execute(
+        { id: 1, scope: "swarm" },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(read.tags).toEqual(["issue", "schema"]);
     });
 
     describe("append_section channel", () => {
