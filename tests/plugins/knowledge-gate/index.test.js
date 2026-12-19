@@ -2237,6 +2237,46 @@ Body`;
       expect(parsed.error).toContain("Unknown issue key");
       expect(readdirSync(ISSUES_DIR).filter(f => f.startsWith("issue-"))).toHaveLength(0);
     });
+
+    it("declares recommended_by and recommendation in the issue write and update schemas", () => {
+      const issueProps = hooks.tool.issue_write.args.properties.issue.properties;
+      expect(issueProps.recommended_by).toBeTruthy();
+      expect(issueProps.recommendation).toBeTruthy();
+      expect(hooks.tool.issue_write.args.properties.issue.additionalProperties).toBe(false);
+      const changesProps = hooks.tool.issue_update.args.properties.changes.properties;
+      expect(changesProps.recommended_by).toBeTruthy();
+      expect(changesProps.recommendation).toBeTruthy();
+    });
+
+    it("persists recommended_by and recommendation to frontmatter and parses them back", async () => {
+      const recommendation = "Keep the store open until the host classifies the failure.";
+      const result = await hooks.tool.issue_write.execute(
+        { issue: issueFor({ recommended_by: "user", recommendation }) },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      );
+      expect(JSON.parse(result).error).toBeUndefined();
+      const raw = readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8");
+      expect(raw).toMatch(/^recommended_by: user$/m);
+      expect(raw).toContain(`recommendation: ${JSON.stringify(recommendation)}`);
+      const parsed = hooks.parseIssueFile(raw, "issue-1.md");
+      expect(parsed.recommended_by).toBe("user");
+      expect(parsed.recommendation).toBe(recommendation);
+      const read = JSON.parse(await hooks.tool.issue_read.execute(
+        { id: 1, scope: "swarm" },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(read.recommended_by).toBe("user");
+      expect(read.recommendation).toBe(recommendation);
+    });
+
+    it("rejects an invalid recommended_by value with no file written", async () => {
+      const result = await hooks.tool.issue_write.execute(
+        { issue: issueFor({ recommended_by: "agent:robot" }) },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      );
+      expect(JSON.parse(result).error).toContain("recommended_by");
+      expect(readdirSync(ISSUES_DIR).filter(f => f.startsWith("issue-"))).toHaveLength(0);
+    });
   });
 
   describe("issue_update tool (registered execute)", () => {
@@ -2416,6 +2456,41 @@ Body`;
         { agent: "habit-builder", sessionID: "hb-session" }
       ));
       expect(read.tags).toEqual(["issue", "schema"]);
+    });
+
+    it("updates recommended_by and recommendation and exposes them through issue_read", async () => {
+      await seedIssue(1);
+      const recommendation = "Verify the fix in the review KD.";
+      const result = JSON.parse(await hooks.tool.issue_update.execute(
+        { id: 1, scope: "swarm", changes: { recommended_by: "agent:artisan", recommendation } },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(result.error).toBeUndefined();
+      const raw = readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8");
+      expect(raw).toMatch(/^recommended_by: agent:artisan$/m);
+      expect(raw).toContain(`recommendation: ${JSON.stringify(recommendation)}`);
+      const read = JSON.parse(await hooks.tool.issue_read.execute(
+        { id: 1, scope: "swarm" },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(read.recommended_by).toBe("agent:artisan");
+      expect(read.recommendation).toBe(recommendation);
+    });
+
+    it("rejects an invalid recommended_by or a multiline recommendation with no file modified", async () => {
+      await seedIssue(1);
+      const before = readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8");
+      const badBy = JSON.parse(await hooks.tool.issue_update.execute(
+        { id: 1, scope: "swarm", changes: { recommended_by: "agent:robot" } },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(badBy.error).toContain("recommended_by");
+      const badLine = JSON.parse(await hooks.tool.issue_update.execute(
+        { id: 1, scope: "swarm", changes: { recommendation: "line one\nline two" } },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(badLine.error).toContain("recommendation");
+      expect(readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8")).toBe(before);
     });
 
     describe("append_section channel", () => {

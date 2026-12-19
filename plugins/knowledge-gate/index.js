@@ -66,6 +66,8 @@ const ISSUE_RECORD_SCHEMA = {
   assigned_to: { type: ["string", "null"], mutable: true },
   tags: { type: "array", items: "string", mutable: true },
   scope: { type: "string", enum: ["project", "generic", "swarm"], required: true },
+  recommended_by: { type: "string", mutable: true },
+  recommendation: { type: "string", mutable: true },
   description: { type: "string", bodySection: "Description" },
   source_kd_reference: { type: "string", bodySection: "Source KD Reference" },
   recommended_fix: { type: "string", bodySection: "Recommended Fix" },
@@ -1099,6 +1101,12 @@ function validateIssue(issue) {
   }
   if (issue.scope !== "project" && issue.scope !== "generic" && issue.scope !== "swarm") {
     return { valid: false, error: `scope must be one of: project, generic, swarm, got "${issue.scope}"` };
+  }
+  if (issue.recommended_by !== undefined && !isValidRecommendedBy(issue.recommended_by)) {
+    return { valid: false, error: `recommended_by must be "user" or "agent:<role>" (role one of: ${AGENT_ROLES.join(", ")}), got "${issue.recommended_by}"` };
+  }
+  if (issue.recommendation !== undefined && (typeof issue.recommendation !== "string" || /[\r\n]/.test(issue.recommendation))) {
+    return { valid: false, error: "recommendation must be a one-line string" };
   }
   for (const [field] of ISSUE_BODY_FIELDS) {
     if (issue[field] !== undefined && typeof issue[field] !== "string") {
