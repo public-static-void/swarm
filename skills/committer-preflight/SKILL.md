@@ -53,6 +53,16 @@ Load this skill when dispatched in PREFLIGHT mode by the Overseer (Phase 2 — g
    - **Create what is missing** — On a greenfield workspace the flow jumps from init straight to branch establishment, so create `.gitignore` and `.ignore` here under the rules of steps 2 and 3 before staging. In an existing repository, stage the files as they stand and preserve their existing entries.
    - **Stage and commit** — Stage `.gitignore` and `.ignore` and commit them during this run, so both are tracked in the HEAD of the checked-out branch and no ignore file is left untracked. Both files already tracked → nothing to stage and no empty commit. A file present but untracked → staged and committed here. A file the ignore rules exclude → record the conflict and its resolution path in the PREFLIGHT KD; resolve it by editing the ignoring pattern, then stage the file through the plain staging path — a force flag is rejected by the tool layer.
 
+## Workspace-Critical Inventory
+
+**Definition.** A **workspace-critical file** is workspace-present, index-absent, gitignored, user/operator-visible, and runtime-affecting: the live copy sits in the working tree, no index entry tracks it, an ignore rule keeps it out of git, the operator sees and edits it, and the runtime reads it. `opencode.json` is the live instance — the operator's local config produced by copying one of the tracked templates, ignored by the `.gitignore` rule.
+
+**Pre-merge diff step.** Before any `git merge` runs, diff the prospective merge tree against HEAD restricted to workspace-critical paths (`git merge-tree --write-tree HEAD <theirs>` output or equivalent), and list every removal or rename of a workspace-critical path in the report. Each entry carries a consequence line in the form *file, what changes, what breaks* — for example: `opencode.json — removed by the merge (renamed to opencode.json.zen.template) — the live config vanishes and agent nesting fails`. Index bookkeeping ("deleted in merge") leaves the consequence unstated.
+
+**Restore route.** When a merge has already removed or renamed a workspace-critical file, restore the live file from its tracked template (copy the template to the live path) before the next dispatch, then raise the consequence in the report so the operator sees what changed and what was restored.
+
+**Enforcement home.** This skill is the enforcement home of the workspace-critical rule. A shell-hook matcher on `git merge` inside compound commands is fragile, so the rule lives here and the Committer applies the pre-merge diff step on every merge.
+
 ## Branch Naming Convention
 
 Task-dependent branch prefix derived from the INTENT KD context:
