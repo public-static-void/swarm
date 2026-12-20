@@ -16,6 +16,10 @@ knowledge/
 # The directory rule covers the next artifact type without a new line.
 plugins/logs/
 
+# Project-internal scratch: proof fixtures and temporary artifacts, ignored so
+# scratch never dirties the tree.
+.swarm/tmp/
+
 # Build artifacts / dependencies
 node_modules/
 
