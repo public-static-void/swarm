@@ -98,7 +98,7 @@ permissions:
     resource: "mv*"
     effect: ask
   - action: shell
-    resource: "rm /tmp/opencode/*"
+    resource: "rm .swarm/tmp/*"
     effect: allow
   - action: shell
     resource: "rm*"

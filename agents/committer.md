@@ -49,6 +49,9 @@ permissions:
   - action: read
     resource: ".gitkeep"
     effect: allow
+  - action: read
+    resource: ".swarm/tmp/*"
+    effect: allow
   - action: edit
     resource: "*"
     effect: deny
@@ -69,6 +72,9 @@ permissions:
     effect: allow
   - action: edit
     resource: ".gitkeep"
+    effect: allow
+  - action: edit
+    resource: ".swarm/tmp/*"
     effect: allow
   - action: glob
     resource: "*"
@@ -123,6 +129,9 @@ permissions:
     effect: deny
   - action: shell
     resource: "ls*"
+    effect: allow
+  - action: shell
+    resource: "rm .swarm/tmp/*"
     effect: allow
   - action: shell
     resource: "git status*"

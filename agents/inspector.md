@@ -16,6 +16,9 @@ permissions:
   - action: edit
     resource: "knowledge/review-*.md"
     effect: allow
+  - action: edit
+    resource: ".swarm/tmp/*"
+    effect: allow
   - action: glob
     resource: "*"
     effect: allow
@@ -96,6 +99,9 @@ permissions:
     effect: allow
   - action: shell
     resource: "mkdir*"
+    effect: allow
+  - action: shell
+    resource: "rm .swarm/tmp/*"
     effect: allow
   - action: shell
     resource: "git status*"
