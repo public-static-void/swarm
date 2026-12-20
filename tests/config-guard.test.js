@@ -443,10 +443,9 @@ const BOUNDARY_RULE = {
 // the swarm configuration. The matcher below is the scannable boundary
 // predicate; the scan is grant-shaped — a permission `resource:` value, an
 // `external_directory` rule, or an allow-mapping entry — so the path literals
-// that ordinary suite fixtures carry are not mistaken for grants. The sole
-// enumerated exception is the pre-existing artisan scratch-removal grant,
-// retained pending the open decision to retarget it to a workspace-relative
-// scratch.
+// that ordinary suite fixtures carry are not mistaken for grants. Scratch is
+// workspace-relative (`.swarm/tmp/`), so the exception list is empty: no role
+// carries an external literal grant.
 const EXTERNAL_PATH =
   /(?:~|\$HOME)[/\\]|\b[A-Za-z]:[/\\]|(?:^|[\s"'`([{=:])\/(?:tmp|home|Users|usr|etc|var|opt|root|mnt|media|srv|proc|sys|dev|boot|lib|bin|sbin|run)(?=[/\\])/;
 const EXTERNAL_GRANT_SHAPE =
@@ -456,10 +455,9 @@ function hasExternalLiteral(text) {
   return EXTERNAL_GRANT_SHAPE.test(text) && EXTERNAL_PATH.test(text);
 }
 
-// The one pre-existing in-tree external literal: artisan's scoped scratch
-// removal grant, kept as the enumerated exception pending the open retarget
-// decision.
-const EXTERNAL_LITERAL_EXCEPTIONS = ['resource: "rm /tmp/opencode/*"'];
+// The scratch surface is workspace-relative, so no role carries an external
+// path literal grant and the enumerated exception list stays empty.
+const EXTERNAL_LITERAL_EXCEPTIONS = [];
 
 describe("SPEC-template git hygiene", () => {
   const skill = readRoot(join("skills", "template-spec", "SKILL.md"));
@@ -1334,23 +1332,87 @@ describe("git force-add staging guard", () => {
   });
 });
 
-describe("temp-scoped removal grant", () => {
-  it("holds exactly the temp-scoped removal allow for the implementation role", () => {
-    const artisan = new Map(bashEntries(readAgent("artisan.md")).map((e) => [e.pattern, e.mode]));
-    expect(artisan.get("rm /tmp/opencode/*")).toBe("allow");
-    expect(artisan.get("rm*")).toBe("ask");
+// Scratch is the single workspace-relative directory `.swarm/tmp/`. The roles
+// that run commands or clear residue hold the scoped read, write, and removal
+// grants; every other role keeps its KD-only scope. No role holds a broader
+// deletion verb, a clean verb, or a move verb as the scratch route.
+const SCRATCH_DIR_PATTERN = ".swarm/tmp/*";
+const SCRATCH_REMOVAL = "rm .swarm/tmp/*";
+const SCRATCH_ROLES = ["analyzer.md", "artisan.md", "committer.md", "inspector.md"];
+
+describe("scratch-scoped removal grant", () => {
+  it("holds the scoped removal allow in each scratch role", () => {
+    const missing = [];
+    for (const file of SCRATCH_ROLES) {
+      const entries = bashEntries(readAgent(file));
+      if (!entries.some((e) => e.pattern === SCRATCH_REMOVAL && e.mode === "allow")) {
+        missing.push(`${file}: ${SCRATCH_REMOVAL}`);
+      }
+    }
+    expect(missing).toEqual([]);
   });
 
-  it("holds no unscoped removal allow in any agent file", () => {
+  it("holds no removal grant in any role outside the scratch set", () => {
+    const offenders = [];
+    for (const file of agentFiles()) {
+      if (SCRATCH_ROLES.includes(file)) continue;
+      for (const e of bashEntries(readAgent(file))) {
+        if (e.pattern.startsWith("rm")) offenders.push(`${file}: ${e.pattern}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("holds no unscoped removal, clean, or move allow in any agent file", () => {
     const offenders = [];
     for (const f of agentFiles()) {
       for (const e of bashEntries(readAgent(f))) {
-        if (e.pattern === "rm*" && e.mode === "allow") {
-          offenders.push(`${f}: rm* allow`);
+        if (e.mode !== "allow") continue;
+        if (
+          e.pattern === "rm*" ||
+          e.pattern.startsWith("git clean") ||
+          e.pattern === "mv*" ||
+          e.pattern === "mv *"
+        ) {
+          offenders.push(`${f}: ${e.pattern} allow`);
         }
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it("keeps the implementation role's broad removal and move verbs on ask", () => {
+    const artisan = new Map(bashEntries(readAgent("artisan.md")).map((e) => [e.pattern, e.mode]));
+    expect(artisan.get(SCRATCH_REMOVAL)).toBe("allow");
+    expect(artisan.get("rm*")).toBe("ask");
+    expect(artisan.get("mv*")).toBe("ask");
+  });
+
+  it("retires the external scratch path from every role file", () => {
+    const offenders = agentFiles().filter((f) => readAgent(f).includes("/tmp/opencode"));
+    expect(offenders).toEqual([]);
+  });
+
+  it("scopes the scratch read and write grants to the scratch directory", () => {
+    for (const file of SCRATCH_ROLES) {
+      const content = readAgent(file);
+      const editAllows = actionEntries(content, "edit")
+        .filter((e) => e.mode === "allow")
+        .map((e) => e.pattern);
+      if (file !== "artisan.md") {
+        expect(editAllows, `${file} must carry the scratch write allow`).toContain(SCRATCH_DIR_PATTERN);
+      } else {
+        expect(editAllows).toContain("*");
+      }
+      const readAllows = actionEntries(content, "read")
+        .filter((e) => e.mode === "allow")
+        .map((e) => e.pattern);
+      if (file === "committer.md") {
+        expect(readAllows, "the committer reads scratch through the scoped allow").toContain(SCRATCH_DIR_PATTERN);
+      } else {
+        expect(readAllows).toContain("*");
+      }
+    }
   });
 });
 
@@ -4274,12 +4336,10 @@ describe("working-directory boundary (no external literals)", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("enumerates the single pre-existing artisan exception verbatim", () => {
-    expect(EXTERNAL_LITERAL_EXCEPTIONS.length).toBeLessThanOrEqual(1);
-    const artisan = readAgent("artisan.md");
-    for (const ex of EXTERNAL_LITERAL_EXCEPTIONS) {
-      expect(artisan, "the enumerated exception must name the artisan block verbatim").toContain(ex);
-    }
+  it("carries no external path literal exception — the scratch surface is workspace-relative", () => {
+    expect(EXTERNAL_LITERAL_EXCEPTIONS).toEqual([]);
+    const holders = agentFiles().filter((f) => hasExternalLiteral(readAgent(f)));
+    expect(holders).toEqual([]);
   });
 
   it("keeps a blanket external-directory deny with no allow in any role", () => {
