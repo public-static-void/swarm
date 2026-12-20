@@ -5038,7 +5038,9 @@ function headingSection(content, heading) {
 const SKILL_TOKEN_BASELINE = {
   "committer-checkpoint": ["protocol-gate"],
   "committer-cleanup": ["protocol-gate"],
-  "committer-preflight": ["protocol-gate"],
+  // The workspace-critical definition names the live config, the one repository
+  // path the skill body carries.
+  "committer-preflight": ["protocol-gate", "opencode.json"],
   "kd-system": ["protocol-gate"],
   "plan-validation-skill": ["node"],
   "resume-protocol": ["protocol-gate", "knowledge-gate"],
@@ -6826,6 +6828,72 @@ describe("preflight ignore-file commit contract", () => {
     expect(untrackedIgnoreFindings("committer-checkpoint", "## Protocol\n\n1. **Survey repo** — read the log.\n")).toEqual([
       "committer-checkpoint carries no gitignore staging step",
     ]);
+  });
+});
+
+// A merge can remove or rename a workspace-critical file — one that is
+// workspace-present, index-absent, gitignored, user/operator-visible, and
+// runtime-affecting — and an index inventory stays blind to it because no index
+// entry tracks the live copy. The preflight skill carries the definition, the
+// pre-merge diff against HEAD restricted to those paths, the consequence-line
+// form, the restore route, and the statement that the skill is the enforcement
+// home; no plugin matcher on `git merge` exists, because a shell-hook matcher
+// inside a compound command is fragile.
+const WORKSPACE_CRITICAL_HEADING = "## Workspace-Critical Inventory";
+const WORKSPACE_CRITICAL_FACTS = [
+  "workspace-present",
+  "index-absent",
+  "gitignored",
+  "user/operator-visible",
+  "runtime-affecting",
+  "opencode.json",
+  "git merge-tree",
+  "HEAD",
+  "removal",
+  "rename",
+  "what changes",
+  "what breaks",
+  "restore",
+  "enforcement home",
+];
+
+function workspaceCriticalSectionFindings(content) {
+  const section = sectionBetween(content, WORKSPACE_CRITICAL_HEADING, "\n## ");
+  if (section === "") return [`the preflight skill carries no "${WORKSPACE_CRITICAL_HEADING}" section`];
+  const findings = [];
+  for (const fact of WORKSPACE_CRITICAL_FACTS) {
+    if (!section.includes(fact)) findings.push(`${WORKSPACE_CRITICAL_HEADING} omits "${fact}"`);
+  }
+  return findings;
+}
+
+describe("workspace-critical pre-merge inventory contract", () => {
+  const skill = readRoot(join("skills", "committer-preflight", "SKILL.md"));
+
+  it("carries the workspace-critical definition and the pre-merge diff step", () => {
+    expect(workspaceCriticalSectionFindings(skill)).toEqual([]);
+  });
+
+  it("reds the section hollowed of any one fact", () => {
+    const section = sectionBetween(skill, WORKSPACE_CRITICAL_HEADING, "\n## ");
+    expect(section, "the skill must carry the section to hollow").not.toBe("");
+    for (const fact of WORKSPACE_CRITICAL_FACTS) {
+      expect(section, `"${fact}" must appear in the section to strip`).toContain(fact);
+      const hollowed = section.split(fact).join("the rule");
+      const hollowedSkill = skill.replace(section, hollowed);
+      expect(
+        workspaceCriticalSectionFindings(hollowedSkill),
+        `the section must red without "${fact}"`
+      ).toContain(`${WORKSPACE_CRITICAL_HEADING} omits "${fact}"`);
+    }
+  });
+
+  it("states the skill as the enforcement home and keeps a merge matcher out of the plugins", () => {
+    const section = sectionBetween(skill, WORKSPACE_CRITICAL_HEADING, "\n## ");
+    expect(section).toContain("enforcement home");
+    const pluginFiles = sourceFilesRecursive(join(ROOT, "plugins"), [".js", ".json"], [join(ROOT, "plugins", "logs")]);
+    const offenders = pluginFiles.filter((file) => readFileSync(file, "utf8").includes("git merge"));
+    expect(offenders).toEqual([]);
   });
 });
 
