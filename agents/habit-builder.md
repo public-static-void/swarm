@@ -23,6 +23,15 @@ permissions:
     resource: "knowledge/projects/*/issues/*.md"
     effect: allow
   - action: read
+    resource: ".github/workflows/*.yml"
+    effect: allow
+  - action: read
+    resource: ".github/workflows/*.yaml"
+    effect: allow
+  - action: read
+    resource: "skills/*/SKILL.md"
+    effect: allow
+  - action: read
     resource: "knowledge/memory/*.json"
     effect: deny
   - action: edit

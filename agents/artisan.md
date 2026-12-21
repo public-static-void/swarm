@@ -10,6 +10,9 @@ permissions:
   - action: read
     resource: "*"
     effect: allow
+  - action: read
+    resource: "knowledge/intent-*.md"
+    effect: allow
   - action: edit
     resource: "*"
     effect: allow
