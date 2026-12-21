@@ -3849,10 +3849,10 @@ ${registryContent([["M1", "checked-off"], ["M2", "checked-off"]])}
       await initOverseer(s);
       hooks.sessionPhaseMap.set(s, hooks.STATES.SWARM);
       hooks.sessionPhaseMap.set(`${s}:sid`, s);
-      // A pending row cannot complete directly — the check-off transition from
-      // pending is invalid, which is exactly the silent-failure shape the
-      // diagnostic exists to surface (impl KD written before the dispatch flip).
-      createRegistry(s, [["M1", "pending"]]);
+      // A failed row still rejects the evidence-landed transition — the settle
+      // from failed is invalid, which is exactly the silent-failure shape the
+      // diagnostic exists to surface.
+      createRegistry(s, [["M1", "failed"]]);
 
       const artisan = sid("m1-diag-1-art");
       await hooks["chat.params"]({ sessionID: artisan, agent: "artisan" }, {});
@@ -3871,7 +3871,7 @@ ${registryContent([["M1", "checked-off"], ["M2", "checked-off"]])}
         try { rmSync(logPath); } catch (_) {}
       }
       // The registry row is untouched by the failed attempt.
-      expect(readFileSync(join(knowledgeDir, `milestones-feature-${s}.md`), "utf8")).toContain("  M1: pending");
+      expect(readFileSync(join(knowledgeDir, `milestones-feature-${s}.md`), "utf8")).toContain("  M1: failed");
     });
 
     it("AUTO_CHECKOFF_UNMATCHED fires on the loud channel when no parent candidate matches the filename", async () => {
