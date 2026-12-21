@@ -20,6 +20,8 @@ Covers systematic code review processes including review criteria evaluation, V-
 
 ## CHECKLIST
 
+Each criterion states the property the requirement asks for and names the artifact it judges; a criterion that restates the artifact's current wording judges nothing.
+
 ### Correctness and Completeness
 
 - [ ] Implementation satisfies all acceptance criteria from the associated requirement or ticket
