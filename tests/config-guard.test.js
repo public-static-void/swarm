@@ -3138,6 +3138,74 @@ describe("rule layers state their rules self-containedly", () => {
   });
 });
 
+// A criterion written by restating the artifact cannot judge it: the artifact's
+// current wording becomes the standard, so the criterion greens the change it was
+// meant to catch, and no gate sees the defect because the criterion carries it.
+// The rule that ends the class sits above the checklist's first criterion
+// section, in the introduction a reviewer reads before applying any bullet below
+// it, and it names the property, the artifact, and the restatement it refuses.
+describe("review criteria are authored as properties, not restatements", () => {
+  function headingRegion(content, startHeading, endHeading) {
+    const start = content.indexOf(startHeading);
+    if (start === -1) return "";
+    const end = content.indexOf(endHeading, start + startHeading.length);
+    return content.slice(start, end === -1 ? undefined : end);
+  }
+
+  const CRITERION_AUTHORING_FACTS = [
+    "property the requirement asks for",
+    "names the artifact it judges",
+    "restates the artifact's current wording judges nothing",
+  ];
+
+  function missingCriterionAuthoringFacts(content) {
+    return CRITERION_AUTHORING_FACTS.filter((fact) => !content.includes(fact));
+  }
+
+  const reviewSkillContent = readRoot(join("skills", "code-review-skill", "SKILL.md"));
+  const criteriaIntroduction = headingRegion(reviewSkillContent, "## CHECKLIST", "\n### ");
+
+  it("states the criterion-authoring rule above the criteria list", () => {
+    expect(criteriaIntroduction, "code-review-skill must carry the checklist introduction").not.toBe("");
+    expect(missingCriterionAuthoringFacts(criteriaIntroduction), "the rule states all three parts").toEqual([]);
+    // The rule governs the list, so it stands outside it: a bullet in this region
+    // would be one more criterion for the reviewer to apply rather than the
+    // standard the criteria are written to.
+    expect(criteriaIntroduction, "the introduction carries no criterion bullet").not.toContain("- [ ]");
+  });
+
+  it("reds the introduction hollowed of the rule", () => {
+    expect(
+      criteriaIntroduction,
+      "the skill must carry the introduction to hollow — an empty read makes the hollow check vacuous"
+    ).not.toBe("");
+    const hollowed = reviewSkillContent.replace(criteriaIntroduction, "## CHECKLIST\n\n");
+    expect(hollowed, "the introduction must be replaceable to hollow").not.toEqual(reviewSkillContent);
+    expect(
+      missingCriterionAuthoringFacts(headingRegion(hollowed, "## CHECKLIST", "\n### ")),
+      "an introduction emptied of the rule reds at every part of it"
+    ).toEqual(CRITERION_AUTHORING_FACTS);
+  });
+
+  it("reds the rule stripped of any one fact", () => {
+    for (const fact of CRITERION_AUTHORING_FACTS) {
+      const stripped = criteriaIntroduction.split(fact).join("the requirement");
+      expect(stripped, `the introduction must carry ${fact} to strip`).not.toEqual(criteriaIntroduction);
+      expect(missingCriterionAuthoringFacts(stripped), `the rule must red without ${fact}`).toEqual([fact]);
+    }
+  });
+
+  it("reds an introduction that states the artifact's wording instead of the rule", () => {
+    // Injected offender: the shape the rule exists to catch — a sentence about
+    // criteria that repeats what the artifact currently says. It reads as prose
+    // about criteria, so the fact set is what separates it from the rule.
+    const restated = "## CHECKLIST\n\nEach criterion restates the wording the artifact carries today.\n\n";
+    expect(missingCriterionAuthoringFacts(restated), "a restatement-shaped introduction reds").toEqual(
+      CRITERION_AUTHORING_FACTS
+    );
+  });
+});
+
 // The review gate judges a traceability matrix in which one row can be a
 // curator-owned store write: that write lands in the phase that owns the store,
 // so the row records the route instead of a check this session ran. The gate
