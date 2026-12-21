@@ -3206,6 +3206,58 @@ describe("review criteria are authored as properties, not restatements", () => {
   });
 });
 
+// The milestone registry serves two readers from one file: the plan table a
+// Pathfinder writes carries identity and planning fields, while the fenced YAML
+// block carries state under one writer. A state cell in the table would become a
+// second state surface, so the Writing Rules state which carrier holds which.
+describe("milestone registry carries one status surface", () => {
+  const milestonesSkill = readRoot(join("skills", "template-milestones", "SKILL.md"));
+  const MILESTONE_TABLE_FACTS = [
+    "identity and planning fields",
+    "title, owning role, dependencies, plan steps, completion condition",
+    "fenced `## Milestone States` YAML carries state",
+    "carries no state cell",
+    "single writer",
+  ];
+
+  function missingMilestoneTableFacts(content) {
+    return MILESTONE_TABLE_FACTS.filter((fact) => !content.includes(fact));
+  }
+
+  const writingRules = headingSection(milestonesSkill, "## Writing Rules");
+
+  it("states the YAML state surface and the state-free milestone table in Writing Rules", () => {
+    expect(writingRules, "template-milestones must carry the Writing Rules section").not.toBe("");
+    expect(missingMilestoneTableFacts(writingRules), "Writing Rules states every part of the split").toEqual(
+      []
+    );
+  });
+
+  it("reds Writing Rules hollowed of the rule", () => {
+    expect(
+      writingRules,
+      "the skill must carry the region to hollow — an empty read makes the hollow check vacuous"
+    ).not.toBe("");
+    const hollowed = milestonesSkill.replace(
+      writingRules,
+      "## Writing Rules\n\n- One row per plan milestone.\n"
+    );
+    expect(hollowed, "Writing Rules must be replaceable to hollow").not.toEqual(milestonesSkill);
+    expect(
+      missingMilestoneTableFacts(headingSection(hollowed, "## Writing Rules")),
+      "Writing Rules emptied of the rule reds at every part of it"
+    ).toEqual(MILESTONE_TABLE_FACTS);
+  });
+
+  it("reds the rule stripped of any one fact", () => {
+    for (const fact of MILESTONE_TABLE_FACTS) {
+      const stripped = writingRules.split(fact).join("the row");
+      expect(stripped, `Writing Rules must carry ${fact} to strip`).not.toEqual(writingRules);
+      expect(missingMilestoneTableFacts(stripped), `the rule must red without ${fact}`).toEqual([fact]);
+    }
+  });
+});
+
 // The review gate judges a traceability matrix in which one row can be a
 // curator-owned store write: that write lands in the phase that owns the store,
 // so the row records the route instead of a check this session ran. The gate
