@@ -1392,10 +1392,13 @@ const EVIDENCE_LANDED_STATE = "evidence-landed";
 // given state chain (e.g. ["assigned", "in-progress"]) on a SWARM dispatch.
 // Only the machine-readable `## Milestone States` YAML block is rewritten — the
 // human-readable Milestone Details table stays untouched. A row already at the
-// final state is left alone (idempotent). `evidence-landed` is admissible while
-// work is being done (the write-hook settle); `checked-off` is admissible only
-// from `in-progress` or the settled `evidence-landed` state, so a
-// pending/assigned/failed row is rejected with invalid-transition. Row
+// final state is left alone (idempotent). `evidence-landed` is admissible from
+// every pre-evidence working state (`in-progress`, `assigned`, `pending`),
+// because a row whose dispatch write missed the flip still recovers when its
+// milestone-scoped impl KD lands — the settle path stays its one writer.
+// `checked-off` is admissible only from `in-progress` or the settled
+// `evidence-landed` state, so a pending/assigned/failed row is rejected with
+// invalid-transition. Row
 // matching is case-insensitive (impl KDs may carry any casing for the milestone
 // token) and the replacement preserves the registry row's own casing.
 // The write is atomic (tmp + fsync + rename) so a crash mid-write can never
@@ -1424,15 +1427,16 @@ function updateMilestoneRegistry(sessionID, sessionPhaseMap, milestoneId, states
   if (current === finalState) {
     return { ok: true, path: located.path, changed: false };
   }
-  // The evidence settle writes `evidence-landed`: admitted only while work is
-  // being done (assigned/pending/failed/in-progress rows) or as an idempotent
-  // re-settle of a row that already reached or passed the evidence state. A
-  // checked-off row is completion-recorded, so the evidence writer never
-  // re-opens it — the reopen path carries opts.reopen and targets the
-  // pre-evidence state.
+  // The evidence settle writes `evidence-landed`: admitted while work is being
+  // done (in-progress rows) and from the source states a missed dispatch write
+  // leaves behind (pending/assigned), or as an idempotent re-settle of a row
+  // that already reached or passed the evidence state. A checked-off row is
+  // completion-recorded, so the evidence writer never re-opens it — the reopen
+  // path carries opts.reopen and targets the pre-evidence state.
   if (finalState === EVIDENCE_LANDED_STATE) {
-    if (current === "in-progress") {
-      // the ordinary settle: live evidence on a row being worked
+    if (current === "in-progress" || current === "pending" || current === "assigned") {
+      // the ordinary settle: live evidence on a row being worked, or one whose
+      // dispatch write missed the flip out of pending/assigned
     } else if (current === "checked-off" || current === EVIDENCE_LANDED_STATE) {
       return { ok: true, path: located.path, changed: false };
     } else {
@@ -2171,9 +2175,13 @@ function settleStampClearForArtifact(sessionID, sessionPhaseMap, { dir, base, mi
     settleStampDeclined(rowId || "unknown", base, artifactDir, "not-cited-artifact", transport);
     return { settled: false, reason: "not-cited-artifact" };
   }
-  // (1) Only a reopened row has a stamp to clear.
+  // (1) A row that has not reached the evidence state has a stamp to clear:
+  // the reopened row sits at `in-progress`, and a row whose dispatch write
+  // missed the flip sits at `pending`/`assigned`. Settled, completed and
+  // failed rows stay outside the source set.
   const state = rowId ? readMilestoneState(sessionID, sessionPhaseMap, rowId) : null;
-  if (state !== "in-progress") {
+  const preEvidence = state === "in-progress" || state === "pending" || state === "assigned";
+  if (!preEvidence) {
     settleStampDeclined(rowId || "unknown", base, artifactDir, "not-in-progress", transport);
     return { settled: false, reason: "not-in-progress" };
   }
@@ -2330,15 +2338,31 @@ function settleMilestoneEvidence(sessionID, sessionPhaseMap, milestoneId) {
 
 // The sole writer of `checked-off`: the VERIFY verdict-PASS gate
 // outcome's commit promotes every settled evidence row as part of committing
-// VERIFY→EXTRACT. The promotion is recorded per row under the kept CHECKOFF
-// token; a promotion-side line here is the completion record, so it carries the
-// verdict as its cause.
+// VERIFY→EXTRACT. A row whose dispatch write missed the flip out of
+// `pending`/`assigned` (or one still reading `in-progress`) completes through
+// the same chain when its live milestone-scoped impl KD sits on disk: the
+// promotion settles it to `evidence-landed` through the one writer and then
+// records completion, so a PASS leaves no evidence-backed row behind. The
+// promotion is recorded per row under the kept CHECKOFF token; a promotion-side
+// line here is the completion record, so it carries the verdict as its cause.
 function promoteEvidenceRowsOnVerdictPass(sessionID, sessionPhaseMap, reviewFile) {
   const registry = readMilestoneRegistry(sessionID, sessionPhaseMap);
   if (!registry) return 0;
   let promoted = 0;
   for (const row of registry.rows) {
-    if (row.state !== EVIDENCE_LANDED_STATE) continue;
+    if (row.state === "pending" || row.state === "assigned" || row.state === "in-progress") {
+      // The settle path owns the step into evidence-landed; the verdict commit
+      // walks the same writer so a missed dispatch flip never strands the row.
+      // Live on-disk evidence is the precondition for that settle step.
+      if (findMilestoneImplKD(sessionID, sessionPhaseMap, row.id) === null) continue;
+      const settled = settleMilestoneEvidence(sessionID, sessionPhaseMap, row.id);
+      if (!settled.ok) {
+        gateRecord(`AUTO_CHECKOFF_FAILED: milestone ${row.id} (verdict PASS settle) — ${settled.reason} promoted=false`);
+        continue;
+      }
+    } else if (row.state !== EVIDENCE_LANDED_STATE) {
+      continue;
+    }
     const result = updateMilestoneRegistry(sessionID, sessionPhaseMap, row.id, ["checked-off"]);
     if (result.ok && result.changed) {
       promoted++;
@@ -5110,10 +5134,11 @@ async function protocolGateServer(input, options) {
     // When the artisan writes its milestone-scoped impl KD,
     // advance that milestone to checked-off in the parent lifecycle's registry.
     // The impl KD on disk IS the verifiable evidence of completion — the
-    // SWARM→VERIFY gate reads it back via checkMilestoneCheckedOff. Only a row
-    // in-progress in the registry can complete; the parent session and
-    // generation come from the filename + on-disk state, never from in-memory
-    // session state alone.
+    // SWARM→VERIFY gate reads it back via checkMilestoneCheckedOff. The settle
+    // admits every pre-evidence working state (pending/assigned/in-progress),
+    // so a row whose dispatch write missed the flip still recovers; the parent
+    // session and generation come from the filename + on-disk state, never
+    // from in-memory session state alone.
     // RESTART REQUIRED: plugins load once per opencode process —
     // changes to this check-off path and its loud diagnostics take effect
     // only after opencode restarts.
