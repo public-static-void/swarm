@@ -1448,6 +1448,122 @@ describe("committer plan/spec read contract", () => {
   });
 });
 
+// Read scope admits the artifacts each role must verify: the Artisan reads the
+// INTENT KD, the Committer reads the lifecycle KDs its work cites plus the
+// paths in its commit payload, and the Inspector and Habit Builder read the
+// workflow files and doctrine carriers they verify. The grants are explicit
+// allowlist entries inside the working directory — the external-directory
+// posture stays a blanket deny — and the Committer's write/edit stays denied on
+// those paths. The table is the enumerated read-scope exception list the
+// working-directory posture pin records.
+const READ_SCOPE_GRANTS = {
+  "artisan.md": ["knowledge/intent-*.md"],
+  "committer.md": [
+    "knowledge/milestones-*.md",
+    "knowledge/review-*.md",
+    "agents/*.md",
+    "skills/*/SKILL.md",
+    "plugins/*/*.js",
+    "plugins/*/*.json",
+    "plugins/*/templates/*.json",
+    "tests/*.js",
+    "README.md",
+    "AGENTS.md",
+    "package.json",
+    "package-lock.json",
+    "eslint.security.config.mjs",
+    "opencode.json.*.template",
+    ".githooks/pre-commit",
+  ],
+  "inspector.md": [".github/workflows/*.yml", ".github/workflows/*.yaml"],
+  "habit-builder.md": [".github/workflows/*.yml", ".github/workflows/*.yaml", "skills/*/SKILL.md"],
+};
+
+function readGrantRule(pattern) {
+  return `  - action: read\n    resource: "${pattern}"\n    effect: allow\n`;
+}
+
+function missingReadGrants(file, content) {
+  const allows = actionEntries(content, "read")
+    .filter((e) => e.mode === "allow")
+    .map((e) => e.pattern);
+  return READ_SCOPE_GRANTS[file].filter((p) => !allows.includes(p));
+}
+
+describe("role read scope for the payload and lifecycle KDs", () => {
+  it("holds each explicit read grant in its role file", () => {
+    const missing = [];
+    for (const file of Object.keys(READ_SCOPE_GRANTS)) {
+      for (const p of missingReadGrants(file, readAgent(file))) missing.push(`${file}: ${p}`);
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it("reds a role that drops one read grant", () => {
+    for (const [file, patterns] of Object.entries(READ_SCOPE_GRANTS)) {
+      const content = readAgent(file);
+      for (const pattern of patterns) {
+        const block = readGrantRule(pattern);
+        expect(content, `${file} must carry the "${pattern}" grant to strip`).toContain(block);
+        const stripped = content.replace(block, "");
+        expect(missingReadGrants(file, stripped)).toContain(pattern);
+      }
+    }
+  });
+
+  it("keeps the committer write and edit scope off the payload and lifecycle paths", () => {
+    const editAllows = actionEntries(readAgent("committer.md"), "edit")
+      .filter((e) => e.mode === "allow")
+      .map((e) => e.pattern);
+    expect(editAllows).toEqual([
+      "knowledge/preflight-*.md",
+      "knowledge/checkpoint-*.md",
+      "knowledge/cleanup-*.md",
+      ".ignore",
+      ".gitignore",
+      ".gitkeep",
+      ".swarm/tmp/*",
+    ]);
+    const overlap = READ_SCOPE_GRANTS["committer.md"].filter((p) => editAllows.includes(p));
+    expect(overlap).toEqual([]);
+  });
+
+  it("keeps every read-scope exception workspace-relative with no external_directory allow", () => {
+    for (const file of agentFiles()) {
+      const external = actionEntries(readAgent(file), "external_directory");
+      expect(
+        external.filter((e) => e.mode === "allow"),
+        `${file} must keep the blanket external-directory deny`
+      ).toEqual([]);
+    }
+    const scoped = Object.values(READ_SCOPE_GRANTS).flat();
+    const absolute = scoped.filter((p) => p.startsWith("/") || p.startsWith("~"));
+    expect(absolute).toEqual([]);
+  });
+
+  it("keeps the habit builder reads on the allowlist with no wildcard grant", () => {
+    const allows = actionEntries(readAgent("habit-builder.md"), "read")
+      .filter((e) => e.mode === "allow")
+      .map((e) => e.pattern);
+    expect(allows).toEqual(expect.arrayContaining(["knowledge/*.md", "skills/*/SKILL.md"]));
+    expect(allows).not.toContain("*");
+  });
+
+  it("keeps the loop in the permission-model skill with no second loop skill", () => {
+    const skillsDir = join(ROOT, "skills");
+    const skills = readdirSync(skillsDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => join(skillsDir, entry.name, "SKILL.md"))
+      .filter((file) => existsSync(file));
+    expect(skills.length).toBeGreaterThan(0);
+    const loopHolders = skills.filter((file) => {
+      const text = readFileSync(file, "utf8");
+      return text.includes("Missing-Grant Loop") && text.includes("Missing-Grant Procedure");
+    });
+    expect(loopHolders.map((file) => dirname(file).split("/").pop())).toEqual([PERMISSION_MODEL_SKILL]);
+  });
+});
+
 describe("permission-wall grant matrix", () => {
   const files = agentFiles();
   const entriesByFile = new Map(
