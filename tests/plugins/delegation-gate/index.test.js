@@ -2494,6 +2494,126 @@ RESULT KD: knowledge/exploration-foo.md`;
     });
   });
 
+  describe("Checkpoint Dispatch Surface", () => {
+    // A checkpoint dispatch runs mid-slice: the milestone's impl KD and its
+    // registry row are written after the checkpoint, so a template that scores
+    // the Committer against them names an artifact whose producer runs later in
+    // phase order. Each artifact a checkpoint template names carries the point
+    // where its producer writes it, and the scoring surface carries the
+    // checkpoint-time artifacts alone.
+    const CHECKPOINT_ARTIFACTS = [
+      { name: "commit payload", producedAt: "checkpoint" },
+      { name: "CHECKPOINT KD", producedAt: "checkpoint" },
+      { name: "impl KD", producedAt: "milestone close" },
+      { name: "registry row", producedAt: "milestone close" },
+    ];
+    const CHECKPOINT_TIME_ARTIFACTS = CHECKPOINT_ARTIFACTS.filter((entry) => entry.producedAt === "checkpoint").map(
+      (entry) => entry.name
+    );
+    const LATER_PRODUCED_ARTIFACTS = CHECKPOINT_ARTIFACTS.filter((entry) => entry.producedAt !== "checkpoint").map(
+      (entry) => entry.name
+    );
+
+    function renderedCheckpointTemplate() {
+      return JSON.parse(readFileSync(join(PLUGIN_TEMPLATES_DIR, "checkpoint.json"), "utf8")).template;
+    }
+
+    function templateSentences(template) {
+      return template.split(/(?<=\.)\s+/).filter(Boolean);
+    }
+
+    function scoringSurfaceSentence(template) {
+      return templateSentences(template).find((sentence) => /scoring surface/i.test(sentence)) || "";
+    }
+
+    function missingSurfaceArtifacts(template) {
+      const sentence = scoringSurfaceSentence(template).toLowerCase();
+      return CHECKPOINT_TIME_ARTIFACTS.filter((name) => !sentence.includes(name.toLowerCase()));
+    }
+
+    function laterArtifactsOnScoringSurface(template) {
+      const sentence = scoringSurfaceSentence(template).toLowerCase();
+      return LATER_PRODUCED_ARTIFACTS.filter((name) => sentence.includes(name.toLowerCase()));
+    }
+
+    it("scores the checkpoint dispatch against the commit payload and its own CHECKPOINT KD", () => {
+      const template = renderedCheckpointTemplate();
+      expect(scoringSurfaceSentence(template), "the template states its scoring surface").not.toBe("");
+      expect(missingSurfaceArtifacts(template), "the scoring surface names the checkpoint-time artifacts").toEqual([]);
+      expect(
+        laterArtifactsOnScoringSurface(template),
+        "the scoring surface names no artifact whose producer runs later in phase order"
+      ).toEqual([]);
+    });
+
+    it("states the later-produced artifacts settle after the checkpoint and their absence is expected", () => {
+      const template = renderedCheckpointTemplate();
+      expect(template, "the template states when the impl KD and the registry row are written").toContain(
+        "written after the checkpoint"
+      );
+      expect(template, "the template names absence at checkpoint time as the expected state").toContain("expected state");
+      expect(template, "the template admits a reopened milestone's impl KD as a context read").toContain(
+        "reopened milestone"
+      );
+    });
+
+    it("reds the retired scoring-surface sentence that named the later-produced artifacts", () => {
+      const retired = renderedCheckpointTemplate().replace(
+        /The scoring surface for this dispatch[^.]*\./,
+        "The impl KD plus the registry row are the scoring surface on disk."
+      );
+      expect(retired, "the retired sentence replaced the scoring-surface sentence").not.toContain(
+        "The scoring surface for this dispatch"
+      );
+      expect(laterArtifactsOnScoringSurface(retired), "the retired sentence reds the guard").toEqual(
+        LATER_PRODUCED_ARTIFACTS
+      );
+    });
+  });
+
+  describe("Swarm Fallback Fact Parity", () => {
+    // The in-code swarm fallback renders when the disk template fails to load,
+    // so its carrier sentence, continuity vocabulary and checkpoint dispatch
+    // sentence have to read the same in both. Whole-string equality would red
+    // on a legitimate prose edit the two sides reached by different words, so
+    // each fact is compared on its own.
+    const SWARM_FALLBACK_FACTS = [
+      "Apply the artifact-identity test in the loaded `kd-system` skill under its `## Artifact Identity Test` heading: that section holds the criterion that decides whether the dispatch targets an existing artifact or a new task.",
+      "`same`",
+      "`fresh: new-task`",
+      "`fresh: session-not-found`",
+      "`fresh: agent-resolution`",
+      "`fresh: quota-denied`",
+      "`fresh: unclassified`",
+      "After each plan step, dispatch the Committer in checkpoint mode with the checkpoint field set — this dispatch is unconditional and happens whether or not the scope above mentions checkpoint fields.",
+    ];
+
+    function swarmDiskBody() {
+      const disk = JSON.parse(readFileSync(join(PLUGIN_TEMPLATES_DIR, "swarm.json"), "utf8"));
+      const marker = "\n---\n\n";
+      return disk.template.slice(disk.template.indexOf(marker) + marker.length);
+    }
+
+    function missingSwarmFacts(body) {
+      return SWARM_FALLBACK_FACTS.filter((fact) => !body.includes(fact));
+    }
+
+    it("keeps the swarm fallback carrying the disk template's carrier, continuity and checkpoint facts", () => {
+      const diskBody = swarmDiskBody();
+      expect(diskBody, "the disk swarm template body is readable — an empty read makes the sweep vacuous").not.toBe("");
+      expect(missingSwarmFacts(diskBody), "the disk swarm template carries every fact").toEqual([]);
+      expect(missingSwarmFacts(hooks.defaultTemplates.swarm), "the swarm fallback carries every fact").toEqual([]);
+    });
+
+    it("reds a fallback that drops one fact the disk template carries", () => {
+      for (const fact of SWARM_FALLBACK_FACTS) {
+        const drifted = hooks.defaultTemplates.swarm.split(fact).join("");
+        expect(drifted, `the fallback must be replaceable to drop ${fact}`).not.toEqual(hooks.defaultTemplates.swarm);
+        expect(missingSwarmFacts(drifted), `dropping ${fact} reds the drift case`).toEqual([fact]);
+      }
+    });
+  });
+
   describe("Fallback-Template Drift Pinning", () => {
     it("keeps every in-code fallback header identical to its disk template header", async () => {
       // Disk templates are the source of truth — the fallback header must
