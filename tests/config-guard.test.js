@@ -3258,6 +3258,88 @@ describe("milestone registry carries one status surface", () => {
   });
 });
 
+// The advance gate reads an artifact's body, so the write that creates a
+// terminal artifact carries its whole body. A later rewrite is a repair that
+// restates its closure evidence, and the dispatcher composes a terminal
+// artifact in a single dispatch, naming a corrective dispatch as a repair.
+// These pins read the two carriers that state the rule.
+describe("terminal artifacts are written in one pass and repairs restate their closure evidence", () => {
+  const kdSystemSkill = readRoot(join("skills", "kd-system", "SKILL.md"));
+  const overseerAgent = readAgent("overseer.md");
+  const DOCTRINE_FACTS = [
+    "written in one pass",
+    "the write that creates the file carries the full body",
+    "the advance gate reads the body beyond the frontmatter fence",
+    "A rewrite is a repair",
+    "restates its closure evidence",
+    "what changed, why, and what a reader who consumed the earlier version must re-read",
+  ];
+  const DISPATCHER_FACTS = [
+    "One dispatch owns the full write of a terminal artifact",
+    "assembles a terminal artifact in a single dispatch",
+    "A correction is a second dispatch that names itself a repair",
+  ];
+
+  const verification = headingSection(kdSystemSkill, "## Post-Creation Verification");
+  const discipline = headingSection(overseerAgent, "### Dispatch Discipline");
+
+  function missingRuleFacts(content, facts) {
+    return facts.filter((fact) => !content.includes(fact));
+  }
+
+  it("states the one-pass write and repair-evidence rule in Post-Creation Verification", () => {
+    expect(verification, "kd-system must carry the Post-Creation Verification section").not.toBe("");
+    expect(missingRuleFacts(verification, DOCTRINE_FACTS), "the section states every part of the rule").toEqual(
+      []
+    );
+  });
+
+  it("states the single-dispatch rule in Dispatch Discipline", () => {
+    expect(discipline, "overseer must carry the Dispatch Discipline section").not.toBe("");
+    expect(missingRuleFacts(discipline, DISPATCHER_FACTS), "the section states every part of the rule").toEqual([]);
+  });
+
+  it("reds each region hollowed of its rule", () => {
+    expect(
+      verification,
+      "the skill must carry the region to hollow — an empty read makes the hollow check vacuous"
+    ).not.toBe("");
+    const hollowedDoctrine = kdSystemSkill.replace(
+      verification,
+      "## Post-Creation Verification\n\n**Complete all checks before concluding your task.**\n\n"
+    );
+    expect(hollowedDoctrine, "the section must be replaceable to hollow").not.toEqual(kdSystemSkill);
+    expect(
+      missingRuleFacts(headingSection(hollowedDoctrine, "## Post-Creation Verification"), DOCTRINE_FACTS),
+      "the section emptied of the rule reds at every part of it"
+    ).toEqual(DOCTRINE_FACTS);
+
+    expect(
+      discipline,
+      "the agent must carry the region to hollow — an empty read makes the hollow check vacuous"
+    ).not.toBe("");
+    const hollowedDiscipline = overseerAgent.replace(discipline, "### Dispatch Discipline\n\n");
+    expect(hollowedDiscipline, "the section must be replaceable to hollow").not.toEqual(overseerAgent);
+    expect(
+      missingRuleFacts(headingSection(hollowedDiscipline, "### Dispatch Discipline"), DISPATCHER_FACTS),
+      "the section emptied of the rule reds at every part of it"
+    ).toEqual(DISPATCHER_FACTS);
+  });
+
+  it("reds each rule stripped of any one fact", () => {
+    for (const fact of DOCTRINE_FACTS) {
+      const stripped = verification.split(fact).join("the rule");
+      expect(stripped, `Post-Creation Verification must carry ${fact} to strip`).not.toEqual(verification);
+      expect(missingRuleFacts(stripped, DOCTRINE_FACTS), `the rule must red without ${fact}`).toEqual([fact]);
+    }
+    for (const fact of DISPATCHER_FACTS) {
+      const stripped = discipline.split(fact).join("the rule");
+      expect(stripped, `Dispatch Discipline must carry ${fact} to strip`).not.toEqual(discipline);
+      expect(missingRuleFacts(stripped, DISPATCHER_FACTS), `the rule must red without ${fact}`).toEqual([fact]);
+    }
+  });
+});
+
 // The review gate judges a traceability matrix in which one row can be a
 // curator-owned store write: that write lands in the phase that owns the store,
 // so the row records the route instead of a check this session ran. The gate
