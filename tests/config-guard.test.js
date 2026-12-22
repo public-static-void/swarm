@@ -3798,6 +3798,78 @@ describe("the continuity teaching sites load the kd-system skill before the choi
   });
 });
 
+// The checkpoint dispatch is a work-in-progress save: it runs inside a plan
+// slice, so the milestone's impl KD and its registry row are written after the
+// checkpoint. The template names the commit payload and the checkpoint KD as
+// its scoring surface and states the later artifacts' absence as the expected
+// state; the unbounded count rule sits on the same surface a reader of the
+// checkpoint dispatch reaches, the template and the checkpoint template skill.
+const CHECKPOINT_TEMPLATE_FACTS = [
+  "commit payload — tracked, non-gitignored changes",
+  "plus the CHECKPOINT KD this dispatch writes",
+  "written after the checkpoint",
+  "expected state",
+  "reopened milestone",
+  "without becoming a precondition",
+  "A milestone may have several steps, hence several Committers and several checkpoint KDs",
+  "the count is unknown before the act",
+  "Milestone evidence is the impl KD",
+  "unbounded work-in-progress",
+];
+const CHECKPOINT_WIP_SAVE_FACTS = [
+  "A milestone may have several steps, hence several Committers and several checkpoint KDs",
+  "the count is unknown before the act",
+  "Milestone evidence is the impl KD",
+  "unbounded work-in-progress",
+];
+// Compared against lowercased text, so the probe carries the lowercased form.
+const RETIRED_CHECKPOINT_SENTENCE = "the impl kd plus the registry row are the scoring surface on disk";
+
+describe("checkpoint dispatch names its own scoring surface and the unbounded count", () => {
+  const template = renderedTemplate("checkpoint");
+  const skill = readRoot(join("skills", "template-checkpoint", "SKILL.md"));
+
+  function missingCheckpointFacts(text, facts) {
+    return facts.filter((fact) => !text.includes(fact));
+  }
+
+  it("names the commit payload plus the checkpoint KD as the scoring surface", () => {
+    expect(template, "the checkpoint template must be readable — an empty read makes the check vacuous").not.toBe("");
+    expect(missingCheckpointFacts(template, CHECKPOINT_TEMPLATE_FACTS), "the template states every fact").toEqual([]);
+    expect(template.toLowerCase(), "the retired scoring-surface sentence is gone").not.toContain(
+      RETIRED_CHECKPOINT_SENTENCE
+    );
+  });
+
+  it("states the unbounded work-in-progress count on the checkpoint-dispatch surface", () => {
+    expect(missingCheckpointFacts(skill, CHECKPOINT_WIP_SAVE_FACTS), "the skill states the count rule").toEqual([]);
+  });
+
+  it("reds the template that drops one fact or carries the retired sentence again", () => {
+    for (const fact of CHECKPOINT_TEMPLATE_FACTS) {
+      const hollowed = template.split(fact).join("");
+      expect(hollowed, `the template must be replaceable to drop ${fact}`).not.toEqual(template);
+      expect(
+        missingCheckpointFacts(hollowed, CHECKPOINT_TEMPLATE_FACTS),
+        `the template must redden without ${fact}`
+      ).not.toEqual([]);
+    }
+    const reinstated = `${template} The impl KD plus the registry row are the scoring surface on disk.`;
+    expect(reinstated.toLowerCase(), "the retired sentence reds the guard").toContain(RETIRED_CHECKPOINT_SENTENCE);
+  });
+
+  it("reds the template-checkpoint skill hollowed of the unbounded-count rule", () => {
+    for (const fact of CHECKPOINT_WIP_SAVE_FACTS) {
+      const hollowed = skill.split(fact).join("");
+      expect(hollowed, `the skill must be replaceable to drop ${fact}`).not.toEqual(skill);
+      expect(
+        missingCheckpointFacts(hollowed, CHECKPOINT_WIP_SAVE_FACTS),
+        `the skill must redden without ${fact}`
+      ).not.toEqual([]);
+    }
+  });
+});
+
 describe("Overseer escalation skill grant", () => {
   const overseer = readAgent("overseer.md");
   const allowedSkills = actionEntries(overseer, "skill")
