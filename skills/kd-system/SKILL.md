@@ -152,6 +152,12 @@ After writing the KD file:
 
 **Complete all checks before concluding your task.**
 
+### One-Pass Write and Repair
+
+A terminal artifact is written in one pass: the write that creates the file carries the full body, because the advance gate reads the body beyond the frontmatter fence and a file that stops at the fence cannot satisfy it.
+
+A rewrite is a repair, and a repair restates its closure evidence: what changed, why, and what a reader who consumed the earlier version must re-read. A reader holding the earlier version can then tell which claims moved and which still stand.
+
 ## Usage
 
 When creating a KD:
