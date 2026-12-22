@@ -52,3 +52,9 @@ _This section is optional — include it when friction was encountered during wo
 | ID     | Issue                       | Severity            | Status                  | Fixed by            |
 | ------ | --------------------------- | ------------------- | ----------------------- | ------------------- |
 | PF-001 | {{description of friction}} | {{low/medium/high}} | {{unresolved/resolved}} | {{agent or PR ref}} |
+
+## Checkpoint Scope
+
+A checkpoint KD is a work-in-progress save. A milestone may have several steps, hence several Committers and several checkpoint KDs, and the count is unknown before the act. Milestone evidence is the impl KD; the registry rows pair one-to-one with milestones, and checkpoint KDs are an unbounded work-in-progress count that sits beside them.
+
+The commit payload is the tracked, non-gitignored changes this dispatch commits, together with the checkpoint KD this dispatch writes at the `RESULT KD` path. The milestone's impl KD and its registry row are written after the checkpoint, so their absence at checkpoint time is the expected state. A reopened milestone's existing impl KD is available as a context read without standing as a precondition.
