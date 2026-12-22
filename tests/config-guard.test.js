@@ -3737,6 +3737,67 @@ describe("continuity teaching sites name the kd-system carrier", () => {
   });
 });
 
+// A dispatcher applies the artifact-identity test from the loaded kd-system
+// skill, so the skill is loaded before the continuity choice is made: a site
+// that names the skill as the carrier while leaving its load to recall assumes
+// a skill the dispatcher may hold unloaded. The load sentence is identical at
+// both teaching sites, and the carrier sentence naming the skill stays
+// byte-identical across both sites and the swarm template.
+const KD_SYSTEM_LOAD_SENTENCE = "Load the `kd-system` skill before the continuity choice";
+const CONTINUITY_CARRIER_SENTENCE =
+  "Apply the artifact-identity test in the loaded `kd-system` skill under its `## Artifact Identity Test` heading: that section holds the criterion that decides whether the dispatch targets an existing artifact or a new task.";
+
+describe("the continuity teaching sites load the kd-system skill before the choice", () => {
+  function redispatchTeachingSites() {
+    return [
+      [
+        "overseer redispatch",
+        sectionBetween(readAgent("overseer.md"), "### Redispatch Preference Rules", "\n### "),
+      ],
+      [
+        "artisan redispatch",
+        sectionBetween(readAgent("artisan.md"), "### Same-Instance Redispatch", "\n### "),
+      ],
+    ];
+  }
+
+  it("states the load sentence ahead of the continuity record at both sites", () => {
+    for (const [site, text] of redispatchTeachingSites()) {
+      expect(text, `${site} must be readable — an empty read makes the check vacuous`).not.toBe("");
+      expect(text, `${site} must state the kd-system load step`).toContain(KD_SYSTEM_LOAD_SENTENCE);
+      expect(
+        text.indexOf(KD_SYSTEM_LOAD_SENTENCE) < text.indexOf("**Reuse the same instance**"),
+        `${site} must place the load step ahead of the reuse-or-fresh choice`
+      ).toBe(true);
+    }
+  });
+
+  it("states the load sentence once at each site", () => {
+    for (const [site, text] of redispatchTeachingSites()) {
+      expect(text, `${site} must carry the load step to count`).toContain(KD_SYSTEM_LOAD_SENTENCE);
+      const count = text.split(KD_SYSTEM_LOAD_SENTENCE).length - 1;
+      expect(count, `${site} states the load step once`).toBe(1);
+    }
+  });
+
+  it("keeps the carrier sentence byte-identical across both sites and the swarm template", () => {
+    for (const [site, text] of [
+      ...redispatchTeachingSites(),
+      ["swarm template (rendered template)", renderedTemplate("swarm")],
+    ]) {
+      expect(text, `${site} must carry the carrier sentence`).toContain(CONTINUITY_CARRIER_SENTENCE);
+    }
+  });
+
+  it("reds a site that drops the load step", () => {
+    for (const [site, text] of redispatchTeachingSites()) {
+      const stripped = text.split(KD_SYSTEM_LOAD_SENTENCE).join("Apply the continuity choice");
+      expect(stripped, `${site} must be replaceable to hollow`).not.toEqual(text);
+      expect(stripped, `${site} must redden without the load step`).not.toContain(KD_SYSTEM_LOAD_SENTENCE);
+    }
+  });
+});
+
 describe("Overseer escalation skill grant", () => {
   const overseer = readAgent("overseer.md");
   const allowedSkills = actionEntries(overseer, "skill")
