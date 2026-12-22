@@ -669,6 +669,8 @@ The gate extracts these fields from the prompt text and renders the checkpoint d
 
 The resume handle travels as the subagent call's `sessionID` argument: pass the prior call's `sessionID` to resume that instance, or omit the argument for a fresh one. The tool's use of the handle — resuming the invoked subagent session with its in-flight context and partial work — is harness-side; no prompt field carries a handle, and nothing in this layer writes a prompt value into the argument.
 
+Load the `kd-system` skill before the continuity choice, so the artifact-identity test is applied from the loaded skill.
+
 **Reuse the same instance** (pass the prior call's `sessionID`) when the re-dispatch targets the same artifact — same RESULT KD path, same milestone row, or same KD artifact amendment — including when the prior dispatch:
 
 - returned an empty result;

@@ -234,6 +234,8 @@ Every phase dispatches one specific agent, and a dispatch naming any other agent
 
 When re-dispatching an agent for the same task, choose the target instance deliberately. The resume handle travels as the subagent call's `sessionID` argument: pass the prior call's `sessionID` to reuse that instance, or omit the argument for a fresh one. The tool's use of the handle — resuming the same subagent session with its in-flight context and partial work — is a harness-side behavior, so in-tree evidence covers the emitted argument while the subagent tool owns the resume.
 
+Load the `kd-system` skill before the continuity choice, so the artifact-identity test is applied from the loaded skill.
+
 **Reuse the same instance** (pass the prior call's `sessionID`) when the re-dispatch targets the same artifact — same RESULT KD path, same milestone row, or same KD artifact amendment — including when the agent:
 - returned an empty result;
 - stopped mid-task before completing;
