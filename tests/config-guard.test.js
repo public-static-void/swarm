@@ -511,6 +511,7 @@ const SPEC_SECTION_ORDER = [
   "Edge Cases & Failure Modes",
   "Open Questions",
   "Process Friction",
+  "References",
 ];
 
 // Level-two headings in document order. The template's first heading is the
@@ -3336,6 +3337,101 @@ describe("terminal artifacts are written in one pass and repairs restate their c
       const stripped = discipline.split(fact).join("the rule");
       expect(stripped, `Dispatch Discipline must carry ${fact} to strip`).not.toEqual(discipline);
       expect(missingRuleFacts(stripped, DISPATCHER_FACTS), `the rule must red without ${fact}`).toEqual([fact]);
+    }
+  });
+});
+
+// Runtime KDs are cleanup targets at lifecycle end, so a claim that has to
+// outlive the lifecycle names a durable substitute beside it: a commit, an
+// issue record, a memory entry, a report, or a tracked file. The rule lives
+// once in the kd-system skill and as an instruction at the References field of
+// every travelling template, because each of those KDs is written by a
+// producer that reads its own template. A References block that cites only
+// runtime KDs leaves the claim inside the cleanup target; the predicate reds
+// that block and keeps a durable-cited record green.
+const DURABLE_SUBSTITUTE_FACTS = [
+  "cleanup targets",
+  "durable substitute",
+  "a commit",
+  "an issue record",
+  "a memory entry",
+  "a report",
+  "a tracked file",
+];
+
+const DURABLE_SUBSTITUTE_CITATIONS = [
+  /\b[0-9a-f]{7,40}\b/i,
+  /knowledge\/issues\//i,
+  /\bissue-\d+\.md\b/i,
+  /knowledge\/memory\//i,
+  /\bMEM-\d{3,}\b/i,
+  /\breport-[^\s`)]+\.md\b/i,
+  /\btracked file\b/i,
+];
+
+function citesDurableSubstitute(text) {
+  return DURABLE_SUBSTITUTE_CITATIONS.some((pattern) => pattern.test(text));
+}
+
+const TRAVELLING_TEMPLATES = ["spec", "plan", "impl", "review", "composed", "process"];
+
+describe("durable substitutes and supersession are stated where a KD claim is authored", () => {
+  const kdSystem = readRoot(join("skills", "kd-system", "SKILL.md"));
+  const storage = headingSection(kdSystem, "## Storage");
+  const amending = headingSection(kdSystem, "## Amending and Replacing a KD");
+
+  function missingSubstituteFacts(content) {
+    return DURABLE_SUBSTITUTE_FACTS.filter((fact) => !content.includes(fact));
+  }
+
+  it("states the durable-substitute rule in the Storage section", () => {
+    expect(storage, "kd-system must carry the Storage section").not.toBe("");
+    expect(missingSubstituteFacts(storage), "Storage names every durable substitute").toEqual([]);
+  });
+
+  it("states the supersession rule beside Amending and Replacing a KD", () => {
+    const facts = [
+      "substitutes its claim in place",
+      "records the supersession",
+      "superseded_by",
+      "what changed",
+      "not left live beside the new one",
+    ];
+    expect(amending, "kd-system must carry the Amending and Replacing section").not.toBe("");
+    expect(facts.filter((fact) => !amending.includes(fact)), "the section states every part").toEqual([]);
+  });
+
+  it("carries the durable-substitute instruction at the References field of every travelling template", () => {
+    for (const name of TRAVELLING_TEMPLATES) {
+      const template = readRoot(join("skills", `template-${name}`, "SKILL.md"));
+      const references = headingSection(template, "## References");
+      expect(references, `template-${name} must carry ## References`).not.toBe("");
+      expect(missingSubstituteFacts(references), `template-${name} References states the rule`).toEqual([]);
+    }
+  });
+
+  it("reds a References block whose citations are all runtime KDs and keeps a durable-cited record green", () => {
+    const runtimeOnly =
+      "- Intent: `knowledge/intent-auth-ses_abc-gen0.md`\n- Review: `knowledge/review-auth-ses_abc-gen0.md`\n";
+    expect(
+      citesDurableSubstitute(runtimeOnly),
+      "runtime-KD-only citations leave the claim inside the cleanup target"
+    ).toBe(false);
+    const compliant =
+      "- Commit: `c57e9fa` — durable record\n- Intent: `knowledge/intent-auth-ses_abc-gen0.md`\n";
+    expect(citesDurableSubstitute(compliant), "a durable citation keeps the record green").toBe(true);
+  });
+
+  it("reds a template References block hollowed of the rule", () => {
+    for (const name of TRAVELLING_TEMPLATES) {
+      const template = readRoot(join("skills", `template-${name}`, "SKILL.md"));
+      const references = headingSection(template, "## References");
+      const hollowed = template.replace(references, "## References\n\n- `knowledge/intent-auth-ses_abc-gen0.md`\n");
+      expect(hollowed, `template-${name} must be replaceable to hollow`).not.toEqual(template);
+      expect(
+        missingSubstituteFacts(headingSection(hollowed, "## References")),
+        `template-${name} References hollowed of the rule reds at every part`
+      ).toEqual(DURABLE_SUBSTITUTE_FACTS);
     }
   });
 });
