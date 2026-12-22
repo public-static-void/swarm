@@ -111,8 +111,29 @@ author: Artisan
 `;
   }
 
+  // A generic complete artifact: a parseable frontmatter block with an
+  // allowlisted status plus a body carrying a heading. The advance floor reads
+  // the body beyond the frontmatter, so a fixture that is meant to advance a
+  // phase writes one of these rather than a bare string.
+  function genericKD(body = "- test evidence") {
+    return `---
+title: "KD: test"
+version: 1.0.0
+status: draft
+type: document
+author: test
+session_id: "ses_test"
+superseded_by: null
+---
+
+# KD: test
+
+${body}
+`;
+  }
+
   function createKD(filename, content) {
-    const body = content ?? (/^impl-/i.test(filename) ? liveImplKD() : "test content");
+    const body = content ?? (/^impl-/i.test(filename) ? liveImplKD() : genericKD());
     try { mkdirSync(knowledgeDir, { recursive: true }); } catch (_) {}
     writeFileSync(join(knowledgeDir, filename), body);
   }
@@ -135,7 +156,16 @@ author: Artisan
   function registryContent(rows) {
     const yaml = rows.map(([id, state]) => `  ${id}: ${state}`).join("\n");
     const table = rows.map(([id, state]) => `| ${id} | desc | ${state} |`).join("\n");
-    return `## Milestone States
+    return `---
+title: "MILESTONE REGISTRY: test"
+version: 1.0.0
+status: approved
+type: milestones
+author: Pathfinder
+superseded_by: null
+---
+
+## Milestone States
 
 \`\`\`yaml
 milestones:
@@ -587,11 +617,11 @@ superseded_by: null
       // path teaches this session's knowledge dir.
       await hooks["tool.execute.before"](
         { tool: "write", sessionID: s, callID: "c1" },
-        { args: { filePath: abs, content: "intent" } }
+        { args: { filePath: abs, content: genericKD("# INTENT: test\n\n- evidence\n") } }
       );
       expect(hooks.sessionPhaseMap.get(s)).toBe(hooks.STATES.INTENT);
       // Runtime creates the file; the next disk check reads the learned dir.
-      writeFileSync(abs, "intent");
+      writeFileSync(abs, genericKD("# INTENT: test\n\n- evidence\n"));
       await hooks["tool.execute.before"](
         { tool: "skill", sessionID: s, callID: "c2" },
         { args: {} }
@@ -1542,7 +1572,7 @@ Amendment body.
       // is stamped past the override anchor the phase command just recorded, so
       // the freshness check cannot depend on the filesystem's mtime resolution.
       const intentPath = join(knowledgeDir, `intent-config-audit-${s}.md`);
-      createKD(`intent-config-audit-${s}.md`, "# INTENT: test\n");
+      createKD(`intent-config-audit-${s}.md`, genericKD("# INTENT: test\n\n- evidence\n"));
       utimesSync(intentPath, new Date(), new Date(Date.now() + 5000));
       await afterHook.handler({
         tool: "write",
@@ -5069,7 +5099,7 @@ milestones:
       hooks.sessionPhaseMap.set(`${s}:sid`, s);
       createRegistry(s, [["M1", "in-progress"]]);
       createKD(`review-older-${s}.md`, verdictKD("FAIL", "impl-M1 defect", "", ["M1"]));
-      createKD(`review-newer-${s}.md`, "no verdict frontmatter");
+      createKD(`review-newer-${s}.md`, genericKD("## Review Findings\n\nNo verdict field is declared here.\n"));
       // Make the newer KD decisively newest via mtime so the filename
       // tie-break is not load-bearing (newest wins).
       utimesSync(join(knowledgeDir, `review-newer-${s}.md`), new Date(), new Date(Date.now() + 5000));
@@ -5153,7 +5183,7 @@ milestones:
       hooks.sessionPhaseMap.set(`${verdictless}:sid`, verdictless);
       seedVerifySession(verdictless);
       // A review round that ended before its verdict was written.
-      createKD(`review-abandoned-${verdictless}.md`, "## Review Findings\n\nNo verdict was written.\n");
+      createKD(`review-abandoned-${verdictless}.md`, genericKD("## Review Findings\n\nNo verdict was written.\n"));
       try { rmSync(logPath); } catch (_) {}
 
       const verdictlessAdvanced = await withDebugOff(() =>
@@ -5206,7 +5236,7 @@ milestones:
       expect(countRecords(log, "REVIEW_KD_MISSING")).toBe(1);
 
       // A different blocking condition is a different event, not a repeat.
-      createKD(`review-abandoned-${s}.md`, "## Review Findings\n\nNo verdict was written.\n");
+      createKD(`review-abandoned-${s}.md`, genericKD("## Review Findings\n\nNo verdict was written.\n"));
       await withDebugOff(() => hooks.checkDiskAdvancement(s, hooks.STATES.VERIFY, hooks.sessionPhaseMap, hooks.swarmDispatchCount));
       const grown = readFileSync(logPath, "utf8");
       expect(countRecords(grown, "VERDICT_MISSING")).toBe(1);
@@ -5609,7 +5639,7 @@ milestones:
       await initOverseer(s);
       hooks.sessionPhaseMap.set(s, hooks.STATES.PREFLIGHT);
       hooks.sessionPhaseMap.set(`${s}:sid`, s);
-      createKD(`preflight-legacy-${s}.md`, "test content");
+      createKD(`preflight-legacy-${s}.md`, genericKD("## Verification\n\n- preflight evidence without a verdict field\n"));
       try { rmSync(logPath); } catch (_) {}
       await tick(s, "c1");
       expect(hooks.sessionPhaseMap.get(s)).toBe(hooks.STATES.PREFLIGHT);
@@ -8498,6 +8528,13 @@ RESULT KD: knowledge/impl-M1-foo-${s}.md`;
 
       observed.add(verdictFor().reason);
       createKD(file, "plain body with no frontmatter fence");
+      observed.add(verdictFor().reason);
+      // A declaration that stops at the closing fence carries no body: the
+      // completeness floor refuses it as its own reason.
+      createKD(
+        file,
+        `---\ntitle: "CLEANUP: test"\nversion: 1.0.0\nstatus: draft\ntype: cleanup\nsession_id: "${s}"\nauthor: Committer\nsuperseded_by: null\n---\n`
+      );
       observed.add(verdictFor().reason);
       createKD(file, cleanupKD(s).replace("type: cleanup", "type: report"));
       observed.add(verdictFor().reason);

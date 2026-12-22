@@ -27,6 +27,25 @@ export function stampFresh(fullPath) {
 // every fixture that expects a row to close states one. A body-only artifact is
 // non-evidence by design (FR-03) and would leave the gates closed for a reason
 // that has nothing to do with the behavior under test.
+// A generic complete artifact: a parseable frontmatter block plus a body with a
+// heading. The advance floor reads the body beyond the frontmatter, so a
+// fixture meant to advance a phase writes one of these — a bare string carries
+// no body and the gate refuses it.
+export function completeKDContent(text = "evidence") {
+  return `---
+title: "KD: test"
+version: 1.0.0
+status: draft
+author: test
+superseded_by: null
+---
+
+# KD: test
+
+${text}
+`;
+}
+
 export function implKDContent(sessionID, status = "draft") {
   return `---
 title: "IMPLEMENTATION SUMMARY: test"
@@ -99,7 +118,7 @@ export function createWalkHarness(beforeAll, afterAll, beforeEach) {
     api.hooks = await pluginModule.server({}, {});
   });
 
-  api.createKD = (filename, content = "test content") => {
+  api.createKD = (filename, content = completeKDContent()) => {
     writeFileSync(join(env.knowledgeDir, filename), content);
   };
   // Same bytes as createKD, then stamped forward of the anchor the gate will
@@ -107,7 +126,7 @@ export function createWalkHarness(beforeAll, afterAll, beforeEach) {
   // write that must advance a freshness gate; a site whose ordering against
   // other artifacts is constrained sets its mtime with an explicit forward
   // utimesSync instead.
-  api.createFreshKD = (filename, content = "test content") => {
+  api.createFreshKD = (filename, content = completeKDContent()) => {
     api.createKD(filename, content);
     stampFresh(join(env.knowledgeDir, filename));
   };

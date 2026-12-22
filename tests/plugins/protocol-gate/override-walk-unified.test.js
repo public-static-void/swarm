@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, wri
 import { tmpdir } from "os";
 import { join } from "path";
 import pluginModule from "../../../plugins/protocol-gate/index.js";
-import { createWalkHarness, FRESH_MARGIN_MS, implKDContent, stampFresh } from "./walk-unification-fixture.js";
+import { completeKDContent, createWalkHarness, FRESH_MARGIN_MS, implKDContent, stampFresh } from "./walk-unification-fixture.js";
 
 // Observability of the control gates: the dispatch refusal names the phase the
 // lifecycle is actually in, and every walk mutation that exists today leaves an
@@ -68,7 +68,7 @@ describe("Protocol-Gate override walk observability", () => {
     hooks = await pluginModule.server({}, {});
   });
 
-  function createKD(filename, content = "test content") {
+  function createKD(filename, content = completeKDContent()) {
     writeFileSync(join(knowledgeDir, filename), content);
   }
 
@@ -79,7 +79,7 @@ describe("Protocol-Gate override walk observability", () => {
   // recover the ordering. This inline harness keeps its own constructors
   // because it predates the shared one; the stamp itself is shared, never
   // re-implemented per site.
-  function createFreshKD(filename, content = "test content") {
+  function createFreshKD(filename, content = completeKDContent()) {
     createKD(filename, content);
     stampFresh(join(knowledgeDir, filename));
   }
@@ -488,7 +488,7 @@ describe("Protocol-Gate override walk unification", () => {
     h.hooks.sessionPhaseMap.set(r, h.hooks.STATES.EVOLVE);
     h.hooks.sessionPhaseMap.set(`${r}:sid`, r);
     await h.commit(r, "{10,11,12}");
-    h.createFreshKD(`process-prov-${r}.md`, "process evidence");
+    h.createFreshKD(`process-prov-${r}.md`, completeKDContent("process evidence"));
     await h.tick(r, "prov-complete-1");
     expect(h.hooks.sessionPhaseMap.get(r)).toBe(h.hooks.STATES.CLEANUP);
     h.clearLog();
@@ -661,7 +661,7 @@ describe("Protocol-Gate override walk unification", () => {
 
     // An EVOLVE artifact written during the walk, before the regression: it is
     // fresh against the walk's own `since` but older than any re-entry anchor.
-    h.createKD(`process-early-${s}.md`, "process evidence");
+    h.createKD(`process-early-${s}.md`, completeKDContent("process evidence"));
     h.ageKD(`process-early-${s}.md`, walkSince + 1);
     await h.tick(s, "t11-hop");
     expect(h.hooks.sessionPhaseMap.get(s)).toBe(h.hooks.STATES.VERIFY);
@@ -771,7 +771,7 @@ describe("Protocol-Gate override walk unification", () => {
     h.hooks.sessionPhaseMap.set(s, h.hooks.STATES.EVOLVE);
     h.hooks.sessionPhaseMap.set(`${s}:sid`, s);
     await h.commit(s, "{10,11,12}");
-    h.createFreshKD(`process-fresh-${s}.md`, "process evidence");
+    h.createFreshKD(`process-fresh-${s}.md`, completeKDContent("process evidence"));
     await h.tick(s, "t10-1");
     expect(h.hooks.sessionPhaseMap.get(s)).toBe(h.hooks.STATES.CLEANUP);
     expect(h.marker(s).phases).toEqual([11, 12]);
@@ -840,7 +840,7 @@ describe("Protocol-Gate override walk unification", () => {
     await h.initOverseer(s);
     h.hooks.sessionPhaseMap.set(s, h.hooks.STATES.EXTRACT);
     h.hooks.sessionPhaseMap.set(`${s}:sid`, s);
-    h.createKD(`composed-old-${s}.md`, "composed evidence");
+    h.createKD(`composed-old-${s}.md`, completeKDContent("composed evidence"));
     h.ageKD(`composed-old-${s}.md`, Date.now() - 60000);
     await h.commit(s, "{9,10}");
     const anchor = h.marker(s).since;
@@ -851,7 +851,7 @@ describe("Protocol-Gate override walk unification", () => {
     expect(walkHopRecords(s)).toHaveLength(0);
 
     // Positive control: an artifact at or after the anchor does complete it.
-    h.createFreshKD(`composed-fresh-${s}.md`, "composed evidence");
+    h.createFreshKD(`composed-fresh-${s}.md`, completeKDContent("composed evidence"));
     await h.tick(s, "t17-fresh");
     expect(h.hooks.sessionPhaseMap.get(s)).toBe(h.hooks.STATES.EVOLVE);
     expect(walkHopRecords(s)).toHaveLength(1);
@@ -861,7 +861,7 @@ describe("Protocol-Gate override walk unification", () => {
     await h.initOverseer(e);
     h.hooks.sessionPhaseMap.set(e, h.hooks.STATES.EVOLVE);
     h.hooks.sessionPhaseMap.set(`${e}:sid`, e);
-    h.createKD(`process-old-${e}.md`, "process evidence");
+    h.createKD(`process-old-${e}.md`, completeKDContent("process evidence"));
     h.ageKD(`process-old-${e}.md`, Date.now() - 60000);
     await h.commit(e, "{10,11}");
     h.clearLog();
@@ -876,7 +876,7 @@ describe("Protocol-Gate override walk unification", () => {
     await h.initOverseer(d);
     h.hooks.sessionPhaseMap.set(d, h.hooks.STATES.EVOLVE);
     h.hooks.sessionPhaseMap.set(`${d}:sid`, d);
-    h.createKD(`process-pre-${d}.md`, "process evidence");
+    h.createKD(`process-pre-${d}.md`, completeKDContent("process evidence"));
     h.ageKD(`process-pre-${d}.md`, Date.now() - 60000);
     h.seedWalk(d, [9, 10], Date.now() - 30000);
     h.clearLog();
@@ -1081,7 +1081,7 @@ describe("Protocol-Gate override walk unification", () => {
     h.hooks.sessionPhaseMap.set(r, h.hooks.STATES.EVOLVE);
     h.hooks.sessionPhaseMap.set(`${r}:sid`, r);
     await h.commit(r, "{10,11,12}");
-    h.createFreshKD(`process-fresh-${r}.md`, "process evidence");
+    h.createFreshKD(`process-fresh-${r}.md`, completeKDContent("process evidence"));
     await h.tick(r, "t16-complete-1");
     h.createFreshKD(`cleanup-walk-${r}.md`, h.cleanupKD(r));
     await h.tick(r, "t16-complete-2");
