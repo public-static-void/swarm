@@ -1654,6 +1654,35 @@ function frontmatterSpan(content) {
   return { bom, text, body: match[1], bodyStart, bodyEnd: bodyStart + match[1].length };
 }
 
+// The advance floor: a KD body sits after the closing frontmatter fence, and a
+// heading is the minimum structure such a body carries. A frontmatter-only file
+// is not a finished artifact — accepting its presence would let a declaration
+// alone walk a lifecycle forward. Each clause names its own refusal so a
+// stranded phase shows which part of the body was missing.
+function evaluateBodyCompleteness(content) {
+  if (typeof content !== "string" || content.trim().length === 0) {
+    return { complete: false, reason: "empty-content" };
+  }
+  const span = frontmatterSpan(content);
+  if (!span) return { complete: false, reason: "unparsable-frontmatter" };
+  const afterFence = span.text.slice(span.bodyEnd).replace(/^[ \t]*\r?\n---[ \t]*(?:\r?\n|$)/, "");
+  if (afterFence.trim().length === 0) return { complete: false, reason: "empty-body" };
+  if (!/^[ \t]*#{1,6}[ \t]+\S/m.test(afterFence)) return { complete: false, reason: "no-heading" };
+  return { complete: true, reason: null };
+}
+
+// File-level wrapper for the advance floor: an unreadable artifact is not
+// evidence, so a read failure fails closed under its own reason.
+function artifactBodyCompleteness(knowledgeDir, filename) {
+  let content;
+  try {
+    content = readFileSync(join(knowledgeDir, filename), "utf8");
+  } catch (_) {
+    return { complete: false, reason: "unreadable" };
+  }
+  return evaluateBodyCompleteness(content);
+}
+
 // Normalizes one declared value: drop a trailing `#` comment, trim, strip a
 // surrounding quote pair, lowercase. A value that is empty after this is
 // indistinguishable from an omitted status.
@@ -1813,7 +1842,19 @@ function isLiveMilestoneEvidence(knowledgeDir, filename, sessionID, milestoneId,
   const prefix = `impl-${milestoneId}-`;
   if (!filename.toLowerCase().startsWith(prefix.toLowerCase())) return false;
   if (!matchesSessionKDPinnedGeneration(filename, sessionID, generation)) return false;
-  return isLiveEvidenceFile(knowledgeDir, filename);
+  if (!isLiveEvidenceFile(knowledgeDir, filename)) return false;
+  // A declared impl KD with no body is a declaration, not evidence: the row
+  // keeps waiting until the artifact carries its content.
+  const completeness = artifactBodyCompleteness(knowledgeDir, filename);
+  if (!completeness.complete) {
+    gateRecordEvent("EVIDENCE_BODY_INCOMPLETE", [
+      ["path", join(knowledgeDir, filename)],
+      ["milestone", milestoneId],
+      ["reason", completeness.reason]
+    ], `impl KD ${filename} is not complete evidence (${completeness.reason}) — its milestone row receives no evidence from it`, `EVIDENCE_BODY_INCOMPLETE|${join(knowledgeDir, filename)}|r:${completeness.reason}`);
+    return false;
+  }
+  return true;
 }
 
 // Fail-closed readability gate for the pinned evidence path: a file whose
@@ -3806,6 +3847,7 @@ function enterPhase(sessionPhaseMap, sessionID, phase) {
 export const CLEANUP_REJECTION_REASONS = Object.freeze({
   MISSING: "missing",
   UNPARSABLE: "unparsable",
+  INCOMPLETE_BODY: "incomplete-body",
   WRONG_TYPE: "wrong-type",
   WRONG_SESSION: "wrong-session",
   WRONG_GENERATION: "wrong-generation"
@@ -3821,7 +3863,8 @@ export const CLEANUP_REJECTION_REASONS = Object.freeze({
 //
 // Reasons: `missing` (no cleanup artifact for this session at all),
 // `wrong-generation` (only another generation's artifact exists),
-// `unparsable` (no leading frontmatter block), `wrong-type`, `wrong-session`,
+// `unparsable` (no leading frontmatter block), `incomplete-body` (a declaration
+// with no body beyond the fence), `wrong-type`, `wrong-session`,
 // all taken from CLEANUP_REJECTION_REASONS above.
 // Returns { ok, reason, filename, path, generation, fileGeneration }; `path` is
 // the artifact's own path, or the expected pattern when nothing matched.
@@ -3878,6 +3921,12 @@ function evaluateCleanupArtifact(sessionID, sessionPhaseMap) {
     const frontmatter = typeof content === "string" ? content.match(/^---\r?\n([\s\S]*?)\r?\n---/) : null;
     if (!frontmatter) {
       firstFailure = firstFailure || verdict(false, CLEANUP_REJECTION_REASONS.UNPARSABLE, filename, path);
+      continue;
+    }
+    // Identity fields declare the artifact; the body is what the REPORT reader
+    // consumes. A declaration alone does not close the lifecycle.
+    if (!evaluateBodyCompleteness(content).complete) {
+      firstFailure = firstFailure || verdict(false, CLEANUP_REJECTION_REASONS.INCOMPLETE_BODY, filename, path);
       continue;
     }
     const field = (name) => {
@@ -3977,9 +4026,17 @@ function checkDiskAdvancement(sessionID, phase, sessionPhaseMap, swarmDispatchCo
   const generation = getActiveLifecycleGeneration(sessionPhaseMap, sessionID);
   const lookupSIDs = getKDLookupSIDs(sessionPhaseMap, sessionID);
   const sessionFiles = [];
+  const incompleteFiles = [];
   for (const f of files) {
     if (matchesSessionKDForSession(f, sessionPhaseMap, sessionID, generation)) {
-      sessionFiles.push(f);
+      // A declared artifact whose body never arrived cannot satisfy a phase:
+      // presence of the frontmatter fence alone is what this floor refuses.
+      const completeness = artifactBodyCompleteness(knowledgeDir, f);
+      if (completeness.complete) {
+        sessionFiles.push(f);
+      } else {
+        incompleteFiles.push({ file: f, reason: completeness.reason });
+      }
     } else if (lookupSIDs.some(sid => f.endsWith(`-${sid}.md`) || f.includes(`-${sid}-gen`))) {
       // Same session but different generation — stale prior-lifecycle KD.
       // Recorded on the always-on channel alongside the debug narration: a
@@ -3999,6 +4056,21 @@ function checkDiskAdvancement(sessionID, phase, sessionPhaseMap, swarmDispatchCo
       ], `KD ${f} carries generation ${fileGen}, not the active lifecycle's ${generation} — the walk skips it, so it cannot advance this phase`, `GEN_MISMATCH_SKIP|s:${sessionID}|a:${f}|fg:${fileGen}|ag:${generation}`);
       debug(`Skipped KD ${f}: generation mismatch (file=${fileGen}, current=${generation})`);
     }
+  }
+
+  // A discarded artifact is recorded always-on: a lifecycle parked because its
+  // artifact has no body must show which file and which clause refused it,
+  // without the debug flag. The key carries file and reason, so one artifact
+  // logs once however often the walk runs.
+  for (const { file, reason } of incompleteFiles) {
+    gateRecordEvent("ARTIFACT_BODY_INCOMPLETE", [
+      ["session", sessionID],
+      ["phase", getPhaseName(phase)],
+      ["file", file],
+      ["reason", reason],
+      ["promoted", "false"]
+    ], `artifact ${file} is not complete (${reason}) — presence alone does not advance ${getPhaseName(phase)}; write the artifact in one pass with a body that carries its headings and content`, `ARTIFACT_BODY_INCOMPLETE|${sessionID}|a:${file}|r:${reason}`);
+    debug(`Skipped KD ${file}: incomplete body (${reason})`);
   }
 
   // DECOMPOSE has no single-prefix pattern — its dual-KD gate is handled below.
