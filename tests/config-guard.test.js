@@ -6138,7 +6138,7 @@ describe("compound-command layering", () => {
 // same token list, because an instruction asking for a narrative undoes the
 // template it renders into.
 const REPORT_TEMPLATE = join("skills", "template-report", "SKILL.md");
-const REPORT_STATUS_SECTIONS = ["## Lifecycle Result", "## Agent Outcomes", "## References"];
+const REPORT_STATUS_SECTIONS = ["## Lifecycle Result", "## Agent Outcomes", "## References", "## Correction"];
 
 // The rule the two sources that assemble a report must both state: the list
 // is built from the KDs the lifecycle put on disk, every entry is checked to
@@ -6264,7 +6264,7 @@ function reportProseSites() {
 describe("report status delivery", () => {
   const template = readRoot(REPORT_TEMPLATE);
 
-  it("carries the three status sections, each with the facts it owns", () => {
+  it("carries the status sections, each with the facts it owns", () => {
     expect(reportTemplateFindings(template)).toEqual([]);
   });
 
@@ -6342,6 +6342,63 @@ describe("report status delivery", () => {
     expect(reportReferenceFindings(hollowInstruction, "the REPORT phase instruction")).toContain(
       "the REPORT phase instruction omits the list built from the lifecycle's KDs on disk"
     );
+  });
+});
+
+// A user instruction that lands after the INTENT window closed is a correction:
+// the window on the request is shut, so the correction is recorded on the
+// delivered report rather than folded into the request, and a change to the
+// binding request routes back to the user for `/phase INTENT`. The report
+// template carries the section and the Overseer's follow-up rule names where
+// the record lands.
+const CORRECTION_TEMPLATE_FACTS = [
+  "after the INTENT window closed",
+  "disposition",
+  "whether the delivered artifact complies",
+];
+
+const CORRECTION_CLAUSE_FACTS = [
+  "annotating follow-up that arrives after the INTENT window closed",
+  "REPORT `## Correction`",
+  "disposition",
+  "whether the delivered artifact complies",
+  "asks the user for `/phase INTENT`",
+];
+
+describe("corrections after the INTENT window closed", () => {
+  const reportTemplate = readRoot(REPORT_TEMPLATE);
+  const correctionSection = headingSection(reportTemplate, "## Correction");
+  const entryPoint = sectionBetween(readAgent("overseer.md"), "### Entry Point", "### Status Surface");
+
+  function missingCorrectionFacts(content, facts) {
+    return facts.filter((fact) => !content.includes(fact));
+  }
+
+  it("carries a Correction section in the report template", () => {
+    expect(correctionSection, "template-report must carry ## Correction").not.toBe("");
+    expect(missingCorrectionFacts(correctionSection, CORRECTION_TEMPLATE_FACTS), "the section states every part").toEqual(
+      []
+    );
+  });
+
+  it("states the annotating-follow-up clause in the Overseer Entry Point", () => {
+    expect(entryPoint, "overseer.md must carry the Entry Point section").not.toBe("");
+    expect(missingCorrectionFacts(entryPoint, CORRECTION_CLAUSE_FACTS), "the clause states every part").toEqual([]);
+  });
+
+  it("reds the Correction section hollowed of its one line", () => {
+    const hollow = reportTemplate.replace(correctionSection, "## Correction\n\n- {{instruction}}\n");
+    expect(hollow, "the template must be replaceable to hollow").not.toEqual(reportTemplate);
+    expect(
+      missingCorrectionFacts(headingSection(hollow, "## Correction"), CORRECTION_TEMPLATE_FACTS),
+      "the hollow section reds at every fact"
+    ).toEqual(CORRECTION_TEMPLATE_FACTS);
+  });
+
+  it("reds the Overseer clause stripped of its routing rule", () => {
+    const stripped = entryPoint.replace(CORRECTION_CLAUSE_FACTS[4], "routes the change");
+    expect(stripped).not.toEqual(entryPoint);
+    expect(missingCorrectionFacts(stripped, CORRECTION_CLAUSE_FACTS)).toEqual([CORRECTION_CLAUSE_FACTS[4]]);
   });
 });
 
