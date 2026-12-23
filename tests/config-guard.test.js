@@ -8545,3 +8545,73 @@ describe("permission model home and role grants", () => {
     ]);
   });
 });
+
+// The store-routing guard is one hook on one tool event, so the layer carrying
+// the routing rule states the guarded surface beside it: the hook event, the
+// registered tool surfaces it observes, how curator-route tools write, and the
+// bound that every other channel sits outside the hook by construction. The
+// section is read whole between its heading and the next, so a deleted heading
+// reads as an empty region rather than matching prose elsewhere.
+const STORE_ROUTING_HEADING = "## Store Routing";
+const STORE_ROUTING_FACTS = [
+  { id: "the tool hook event", pattern: /`tool\.execute\.before` hook/ },
+  { id: "the registered tool surfaces", pattern: /registered tool surfaces/i },
+  {
+    id: "the curator-route handler path",
+    pattern: /curator-route tools write through their own handlers/i,
+  },
+  { id: "the outside-hook bound", pattern: /every other channel is outside the hook by construction/i },
+];
+
+function storeRoutingFindings(content) {
+  const section = sectionBetween(content, STORE_ROUTING_HEADING, "\n## ");
+  if (section === "") return ["AGENTS.md carries no Store Routing section"];
+  const findings = STORE_ROUTING_FACTS.filter((fact) => !fact.pattern.test(section)).map(
+    (fact) => `AGENTS.md Store Routing is missing ${fact.id}`
+  );
+  return [...findings, ...purityFindings(section, "AGENTS.md Store Routing")];
+}
+
+describe("store-routing guarded surface contract", () => {
+  const groundRules = readRoot("AGENTS.md");
+
+  it("states the hook event, the registered tool surfaces, the curator-route handler path and the outside-hook bound", () => {
+    expect(storeRoutingFindings(groundRules)).toEqual([]);
+  });
+
+  it("fails when the section is deleted or hollowed of any one fact", () => {
+    expect(
+      storeRoutingFindings(groundRules.replace(STORE_ROUTING_HEADING, "## Store Notes"))
+    ).toContain("AGENTS.md carries no Store Routing section");
+
+    const section = sectionBetween(groundRules, STORE_ROUTING_HEADING, "\n## ");
+    expect(section, "AGENTS.md must carry the Store Routing section to hollow").not.toBe("");
+    for (const fact of STORE_ROUTING_FACTS) {
+      const match = section.match(fact.pattern);
+      expect(match, `"${fact.id}" must appear in Store Routing to strip`).not.toBeNull();
+      const hollowed = section.replace(match[0], "the guard scope");
+      expect(
+        storeRoutingFindings(groundRules.replace(section, hollowed)),
+        `Store Routing must red without ${fact.id}`
+      ).toContain(`AGENTS.md Store Routing is missing ${fact.id}`);
+    }
+  });
+
+  it("fails when the bound is reversed and reds a plugin internal in the section", () => {
+    const reversed = groundRules.replace(
+      "every other channel is outside the hook by construction",
+      "every other channel is inside the hook by construction"
+    );
+    expect(storeRoutingFindings(reversed)).toContain(
+      "AGENTS.md Store Routing is missing the outside-hook bound"
+    );
+
+    const leaked = groundRules.replace(
+      "every other channel is outside the hook by construction",
+      "every other channel is outside the hook by construction; protocol-gate enforces it"
+    );
+    expect(storeRoutingFindings(leaked)).toEqual([
+      'AGENTS.md Store Routing carries P2 plugin internal token "protocol-gate"',
+    ]);
+  });
+});
