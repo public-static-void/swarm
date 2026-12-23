@@ -3551,6 +3551,53 @@ describe("review-gate deferral provenance", () => {
   });
 });
 
+// A guard pin that reads one operand of its requirement, or whose presence
+// assertion residual content already satisfies, greens the change it exists to
+// catch. The criterion names both failure directions under the checklist's
+// Testing and Traceability section so a reviewer checks the pin's shape rather
+// than its presence. The operand list stays in the requirement, so the
+// criterion carries the property alone.
+const PIN_SHAPE_FACTS = [
+  "each operand its requirement names",
+  "one fixed expectation",
+  "injected-offender case reds one operand at a time",
+  "derived from a single operand is incomplete",
+  "satisfied by residual content leaves the property unread",
+];
+
+describe("review criteria judge a guard pin's shape", () => {
+  const review = readRoot(join("skills", "code-review-skill", "SKILL.md"));
+  const checklist = sectionBetween(review, "### Testing and Traceability", "\n### ");
+
+  function missingPinShapeFacts(content) {
+    return PIN_SHAPE_FACTS.filter((fact) => !content.includes(fact));
+  }
+
+  it("states the operand-completeness and residual-satisfaction criterion under Testing and Traceability", () => {
+    expect(checklist, "code-review-skill must carry a Testing and Traceability section").not.toBe("");
+    expect(missingPinShapeFacts(checklist), "the criterion names both failure directions").toEqual([]);
+  });
+
+  it("reds the criterion stripped of any one fact", () => {
+    for (const fact of PIN_SHAPE_FACTS) {
+      const stripped = checklist.split(fact).join("the pin");
+      expect(stripped, `the checklist must carry ${fact} to strip`).not.toBe(checklist);
+      expect(missingPinShapeFacts(stripped), `the criterion reds without ${fact}`).toEqual([fact]);
+    }
+  });
+
+  it("reds a presence-only criterion that checks the pin's existence instead of its shape", () => {
+    // Injected offender: the wording the section carried before the criterion —
+    // it asks for tests at the appropriate level and names nothing about the
+    // operands or the residual-satisfaction case, so the fact set is what
+    // separates the criterion from a coverage sentence.
+    const presenceOnly = "Every guard pin has a test at the appropriate level.";
+    expect(missingPinShapeFacts(presenceOnly), "a presence-only criterion reds at every fact").toEqual(
+      PIN_SHAPE_FACTS
+    );
+  });
+});
+
 // The escalation route names the skill the Overseer reaches for, so the
 // instruction and the skill allow list are one contract: an instruction the
 // grant does not admit strands the role at the block it is told to handle, and
