@@ -242,3 +242,28 @@ describe("prose guard wiring in the security config", () => {
     }
   });
 });
+
+// The word-list rule was retired: the config array that judges prose carries
+// markers and metadata only, so no lexical matching rule can reclaim the aim
+// with a replacement list. The exact wired set is asserted from the exported
+// array, so an added word-list rule entry reds here.
+describe("prose surfaces carry marker and metadata guards only", () => {
+  const wired = securityConfig.filter((entry) => Array.isArray(entry.files));
+
+  it("wires exactly the marker and metadata ruleset", () => {
+    expect(wired.flatMap((entry) => Object.keys(entry.rules || {}))).toEqual([
+      "meta-marker/no-meta-marker",
+      "meta-marker/no-meta-marker-prose",
+      "metadata-purity/no-metadata-comment",
+    ]);
+  });
+
+  it("registers no rules-layer word-list rule", () => {
+    expect(wired.flatMap((entry) => Object.keys(entry.plugins || {}))).toEqual([
+      "meta-marker",
+      "meta-marker",
+      "metadata-purity",
+    ]);
+    expect(wired.filter((entry) => entry.plugins && entry.plugins["rules-layer"])).toEqual([]);
+  });
+});

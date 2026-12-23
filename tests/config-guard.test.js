@@ -4135,6 +4135,23 @@ describe("local-contract guardrail", () => {
     }
     expect(config).not.toContain("commands/");
   });
+
+  it("retires the prohibition lexicon rule and its data with no replacement word list", () => {
+    // The word list checked wording presence, not behavior, and any list is
+    // non-exhaustive; the property criteria in the review skill judge the same
+    // aim, so the config carries no lexical rule data, helper, or wiring.
+    const config = readRoot("eslint.security.config.mjs");
+    for (const retired of [
+      "prohibition-lexicon",
+      "prohibitionLexicon",
+      "LEXICON",
+      "LINE_ALLOWLIST",
+      "findFirstLimiter",
+      "rulesLayerConfig",
+    ]) {
+      expect(config, `the config must retire ${retired}`).not.toContain(retired);
+    }
+  });
 });
 
 // Consolidation home for the removed audit-fix suite's short-term channel
