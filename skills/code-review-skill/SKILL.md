@@ -55,6 +55,7 @@ Each criterion states the property the requirement asks for and names the artifa
 - [ ] Tests cover happy path, edge cases, and error conditions
 - [ ] V-Model traceability: every change links to a requirement, story, or bug report
 - [ ] A `deferred` traceability row names the curator-owned store write, the curator (`Habit Builder` or `Scribe`), the owning phase (`EVOLVE` or `EXTRACT`), and the routing note that the write is deferred by design to that phase and reaches the record through the gate's tools; every other unchecked row is a FAIL
+- [ ] Every guard pin reads each operand its requirement names against one fixed expectation, and its injected-offender case reds one operand at a time — a pin whose fact list is derived from a single operand is incomplete, and a presence assertion satisfied by residual content leaves the property unread
 - [ ] Test names describe the behavior under test
 
 ### Comments
