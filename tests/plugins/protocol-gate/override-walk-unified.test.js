@@ -528,6 +528,85 @@ describe("Protocol-Gate override walk unification", () => {
     expectSingleTokens(terminal[0].fields, "terminal complete record");
   });
 
+  it("the four /phase commit-path walk records carry mechanism, evidence, evidenceMtime and anchor", async () => {
+    const expectCommitProvenance = (fields, label) => {
+      for (const key of ["mechanism", "evidence", "evidenceMtime", "anchor"]) {
+        expect(fields[key], `${label}: ${key} is missing from the record`).toBeTypeOf("string");
+        expect(fields[key], `${label}: ${key}=${fields[key]} is not a single log token`).toMatch(/^\S+$/);
+      }
+      expect(fields.mechanism, `${label}: a /phase commit record names the evidence mechanism`).toBe("phase-override");
+      expect(fields.evidence, `${label}: a /phase commit record names an evidence file it did not read`).toBe("none");
+      expect(fields.evidenceMtime, `${label}: a /phase commit record names an evidence mtime it did not read`).toBe("none");
+    };
+    const commitRecords = (token, s) => h.records(token).map(h.parseRecord).filter((r) => r.fields.session === s);
+
+    // (a) the wedged-queue rollback clear: the head earned no fresh evidence
+    // and the pre-walk safe point is restored. The anchor is the walk `since`
+    // the stall predicate compared.
+    const w = await swarmSession("prov-commit-wedged");
+    await h.commit(w, "{3,4,5}");
+    const wedgedSince = h.marker(w).since;
+    await h.tick(w, "prov-commit-wedged-1");
+    h.clearLog();
+    const wedgedOut = await h.commit(w, "clear");
+    expect(wedgedOut.wedgeError, "the stalled queue was not reported wedged").toMatchObject({ hop: h.hooks.STATES.EXPLORE, since: wedgedSince });
+    const wedgedCleared = commitRecords("WALK_CLEARED", w);
+    expect(wedgedCleared, "no always-on WALK_CLEARED record for the wedged-queue rollback").toHaveLength(1);
+    expect(wedgedCleared[0].fields).toMatchObject({ reason: "explicit", from: "3", to: "7", queue: "[3,4,5]" });
+    expectCommitProvenance(wedgedCleared[0].fields, "wedged-queue rollback");
+    expect(wedgedCleared[0].fields.anchor, "the rollback dropped the cleared queue's anchor").toBe(String(wedgedSince));
+
+    // (b) the explicit clear of a healthy walk: the marker is dropped in place.
+    const e = await swarmSession("prov-commit-explicit");
+    await h.commit(e, "{3,5}");
+    const explicitSince = h.marker(e).since;
+    h.createFreshKD(`exploration-prov-${e}.md`);
+    await h.tick(e, "prov-commit-explicit-hop");
+    expect(h.hooks.sessionPhaseMap.get(e)).toBe(h.hooks.STATES.ALIGN);
+    h.clearLog();
+    const explicitOut = await h.commit(e, "clear");
+    expect(explicitOut.wedgeError, "a healthy queue was reported wedged").toBeUndefined();
+    const explicitCleared = commitRecords("WALK_CLEARED", e);
+    expect(explicitCleared, "no always-on WALK_CLEARED record for the explicit clear").toHaveLength(1);
+    expect(explicitCleared[0].fields).toMatchObject({ reason: "explicit", from: "5", to: "5", queue: "[5]" });
+    expectCommitProvenance(explicitCleared[0].fields, "explicit clear");
+    expect(explicitCleared[0].fields.anchor, "the explicit clear dropped the cleared queue's anchor").toBe(String(explicitSince));
+
+    // (c) a new /phase replacing a live marker clears the prior walk first.
+    const r = await swarmSession("prov-commit-replaced");
+    await h.commit(r, "{3,5}");
+    const replacedSince = h.marker(r).since;
+    h.clearLog();
+    const replacedOut = await h.commit(r, "SWARM");
+    expect(replacedOut.phaseError, "the replacing /phase commit was rejected").toBeUndefined();
+    expect(h.hooks.sessionPhaseMap.get(r), "the replacing /phase commit did not land").toBe(h.hooks.STATES.SWARM);
+    const replacedCleared = commitRecords("WALK_CLEARED", r);
+    expect(replacedCleared, "no always-on WALK_CLEARED record for the replaced walk").toHaveLength(1);
+    expect(replacedCleared[0].fields).toMatchObject({ reason: "replaced", from: "3", to: "7", queue: "[3,5]" });
+    expectCommitProvenance(replacedCleared[0].fields, "replaced walk");
+    expect(replacedCleared[0].fields.anchor, "the replaced walk dropped its anchor").toBe(String(replacedSince));
+
+    // (d) a /phase commit whose target is REPORT ends the walk on arrival; the
+    // anchor is the commit's own `since`.
+    const t = "prov-commit-report";
+    await h.initOverseer(t);
+    h.hooks.sessionPhaseMap.set(t, h.hooks.STATES.EVOLVE);
+    h.hooks.sessionPhaseMap.set(`${t}:sid`, t);
+    h.clearLog();
+    const before = Date.now();
+    await h.commit(t, "REPORT");
+    const after = Date.now();
+    expect(h.hooks.sessionPhaseMap.get(t)).toBe(h.hooks.STATES.REPORT);
+    const completed = commitRecords("WALK_COMPLETE", t);
+    expect(completed, "no always-on WALK_COMPLETE record for the /phase-to-REPORT commit").toHaveLength(1);
+    expect(completed[0].fields).toMatchObject({ terminal: "REPORT", kind: "pin" });
+    expectCommitProvenance(completed[0].fields, "/phase-to-REPORT commit");
+    const commitAnchor = Number(completed[0].fields.anchor);
+    expect(Number.isInteger(commitAnchor), "the terminal commit recorded no anchor").toBe(true);
+    expect(commitAnchor, "the terminal commit anchor sits outside the commit window").toBeGreaterThanOrEqual(before);
+    expect(commitAnchor, "the terminal commit anchor sits outside the commit window").toBeLessThanOrEqual(after);
+  });
+
   it("a re-entered hop records the re-entry anchor the predicate compared", async () => {
     const s = await swarmSession("walk-prov-resume");
     await h.commit(s, "{7,8,10}");
