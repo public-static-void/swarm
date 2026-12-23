@@ -39,6 +39,8 @@ A mismatch between a broad claim and a narrow entitlement resolves by narrowing 
 
 Issue and memory stores are curator-managed records. Every write and edit goes through the gate's issue and memory tools, which route it to the phase that owns the work. Editing a store file directly in SWARM changes the bytes and leaves the issue unchanged — the fix reaches the record when it arrives in the owning phase through the owning tools.
 
+The guarded surface is the `tool.execute.before` hook on the registered tool surfaces, where a direct store write from a role outside that store's curator is refused before the tool runs. Curator-route tools write through their own handlers, and every other channel is outside the hook by construction — a shell command that reaches a store path runs unguarded. The routing rule above therefore binds behaviour on every channel, while the hook covers the calls it observes.
+
 ## After Compaction
 
 Context compaction truncates the working transcript. Load the `resume-protocol` skill, which reconstructs in-flight state from the short-term memory notes and continues from the pending step.
