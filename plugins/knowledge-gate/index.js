@@ -31,7 +31,7 @@
 // enabled, a timestamped pid-attributed `gate loaded` line is appended to
 // the log. Write/mkdir failures are counted via getDroppedLogCount() and
 // surfaced in the enablement state — never silently dropped, never stderr.
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, existsSync, unlinkSync } from "fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, existsSync, unlinkSync } from "fs";
 import { join, dirname, basename, resolve, relative, isAbsolute, sep } from "path";
 import { fileURLToPath } from "url";
 // Tool definitions below are plain { description, args, execute } objects —
@@ -2981,9 +2981,49 @@ async function knowledgeGateServer(input, options) {
       return "";
     }
 
+    // Chosen option: resolve the real path of the target's nearest existing
+    // ancestor and of the store root before answering containment.
+    // Alternative: lexical comparison alone; a symlink placed outside a store
+    // pointing into it carries a foreign lexical path while the write lands on
+    // store bytes. Deciding property: containment of the bytes the write
+    // actually reaches, so lexical resolution stays the fast path and the
+    // real path decides when the lexical forms do not match.
+    function realPathOfNearestExisting(targetPath) {
+      let current = resolve(targetPath);
+      const tail = [];
+      for (;;) {
+        try {
+          const real = realpathSync(current);
+          return tail.length === 0 ? real : join(real, ...tail.reverse());
+        } catch (_) {
+          const parent = dirname(current);
+          if (parent === current) return resolve(targetPath);
+          tail.push(basename(current));
+          current = parent;
+        }
+      }
+    }
+
     function isWithinStoreDir(filePath, dir) {
       const base = resolve(dir);
-      return filePath === base || filePath.startsWith(base + sep);
+      if (filePath === base || filePath.startsWith(base + sep)) return true;
+      const realBase = realPathOfNearestExisting(base);
+      const realTarget = realPathOfNearestExisting(filePath);
+      return realTarget === realBase || realTarget.startsWith(realBase + sep);
+    }
+
+    // Chosen option: also treat paths under the config store's projects tree
+    // as project-store targets. Alternative: rely on the helper-derived
+    // directories only; a namespace created after server init would then
+    // escape the guard, and coverage is the deciding property.
+    function projectStoreKindForPath(candidatePath, projectsRoot) {
+      const rel = relative(projectsRoot, candidatePath);
+      if (rel && rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel)) {
+        const segments = rel.split(sep);
+        if (segments.length >= 2 && segments[1] === "issues") return "issue";
+        if (segments.length >= 2 && segments[1] === "memory") return "memory";
+      }
+      return null;
     }
 
     function storeKindForPath(filePath) {
@@ -2991,18 +3031,10 @@ async function knowledgeGateServer(input, options) {
         if (isWithinStoreDir(filePath, issuesDirForScope(scope))) return "issue";
         if (isWithinStoreDir(filePath, memoryDirForScope(scope))) return "memory";
       }
-      // Chosen option: also treat paths under the config store's projects
-      // tree as project-store targets. Alternative: rely on the helper-derived
-      // directories only; a namespace created after server init would then
-      // escape the guard, and coverage is the deciding property.
       const projectsRoot = join(CONFIG_STORE_ROOT, "knowledge", "projects");
-      const rel = relative(projectsRoot, filePath);
-      if (rel && rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel)) {
-        const segments = rel.split(sep);
-        if (segments.length >= 2 && segments[1] === "issues") return "issue";
-        if (segments.length >= 2 && segments[1] === "memory") return "memory";
-      }
-      return null;
+      const directKind = projectStoreKindForPath(filePath, projectsRoot);
+      if (directKind) return directKind;
+      return projectStoreKindForPath(realPathOfNearestExisting(filePath), realPathOfNearestExisting(projectsRoot));
     }
 
     // Chosen option: resolve relative targets against the config root and the

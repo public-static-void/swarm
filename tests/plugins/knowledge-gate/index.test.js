@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, beforeAll, afterAll } from "vitest";
 import { basename, dirname, join } from "path";
 import { tmpdir } from "os";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { fileURLToPath } from "url";
 
 // Plugin debug channel destination — a per-run temp dir bound through the
@@ -516,6 +516,46 @@ describe("Knowledge-Gate Plugin", () => {
       ).resolves.toBeUndefined();
       await expect(runBefore("write", "guard-pass", { filePath: "" })).resolves.toBeUndefined();
       await expect(runBefore("write", "guard-pass", {})).resolves.toBeUndefined();
+    });
+
+    it("refuses write and edit through a symlink outside the store pointing into it", async () => {
+      await setSessionAgent("guard-symlink", "artisan");
+      const outsideDir = join(tempRoot, "symlink-outside");
+      mkdirSync(outsideDir, { recursive: true });
+      const linkDir = join(outsideDir, "linked-issues");
+      symlinkSync(ISSUES_DIR, linkDir, "dir");
+      const target = join(linkDir, "issue-104.md");
+
+      for (const tool of ["write", "edit"]) {
+        const error = await captureRejection(runBefore(tool, "guard-symlink", { filePath: target }));
+        expect(error, `symlinked store target via ${tool}`).toBeTruthy();
+        expect(error.message).toContain(target);
+        expect(error.message).toContain("issue store");
+        expect(error.message).toContain("Habit Builder");
+        expect(error.message).toContain("EVOLVE");
+        expect(error.message).toContain("issue_*");
+      }
+    });
+
+    it("refuses a memory-store symlink file outside the store and leaves the store bytes unchanged", async () => {
+      await setSessionAgent("guard-symlink-memory", "artisan");
+      const outsideDir = join(tempRoot, "symlink-outside-memory");
+      mkdirSync(outsideDir, { recursive: true });
+      const storeFile = join(MEMORY_DIR, "entry-001.json");
+      writeFileSync(storeFile, "{\"sentinel\":true}");
+      const linkFile = join(outsideDir, "entry-001.json");
+      symlinkSync(storeFile, linkFile, "file");
+
+      const error = await captureRejection(
+        runBefore("write", "guard-symlink-memory", { filePath: linkFile })
+      );
+      expect(error).toBeTruthy();
+      expect(error.message).toContain(linkFile);
+      expect(error.message).toContain("memory store");
+      expect(error.message).toContain("Scribe");
+      expect(error.message).toContain("EXTRACT");
+      expect(error.message).toContain("memory_*");
+      expect(readFileSync(storeFile, "utf8")).toBe("{\"sentinel\":true}");
     });
 
     it("wires the V2 execute.before tool hook to the same guard", async () => {
