@@ -3631,7 +3631,13 @@ const WALK_MECHANISMS = Object.freeze({
   EVIDENCE: "evidence",
   SAFETY_FORCE_ADVANCE: "safety-force-advance",
   REDISPATCHES_CAP: "redispatches-cap",
-  PENDING_VERIFICATION_TIMEOUT: "pending-verification-timeout"
+  PENDING_VERIFICATION_TIMEOUT: "pending-verification-timeout",
+  // The `/phase` command commits or clears a walk itself, so the four
+  // commit-path records (the three `WALK_CLEARED` clear sites and the
+  // `/phase`-to-REPORT `WALK_COMPLETE`) name the operator's override token.
+  // Naming them `evidence` would claim a KD read the command never made;
+  // omitting the field would split the `WALK_*` reader contract.
+  PHASE_OVERRIDE: "phase-override"
 });
 
 // The counter field each safety mechanism records — the number its trigger
@@ -3702,6 +3708,21 @@ function walkSafetyProvenance(mechanism, counterValue) {
     evidenceMtime: "none",
     anchor: "none",
     counter: { field: WALK_MECHANISM_COUNTERS[mechanism], value: counterValue }
+  };
+}
+
+// Provenance for a `/phase` commit-path record. The command moved or cleared
+// the walk itself, so no KD was accepted: `mechanism` names the override and
+// the evidence fields stay `none`. `anchor` carries the walk marker's `since`
+// where one was in force, because that is the anchor the commit superseded;
+// a record with no marker anchor to name keeps `none` rather than borrowing a
+// neighbouring value.
+function walkOverrideProvenance(anchor) {
+  return {
+    mechanism: WALK_MECHANISMS.PHASE_OVERRIDE,
+    evidence: "none",
+    evidenceMtime: "none",
+    anchor: typeof anchor === "number" ? Math.floor(anchor) : "none"
   };
 }
 
@@ -5683,7 +5704,8 @@ async function protocolGateServer(input, options) {
               ["reason", "explicit"],
               ["from", String(currentPhase)],
               ["to", String(safePoint.phase)],
-              ["queue", `[${marker.phases.join(",")}]`]
+              ["queue", `[${marker.phases.join(",")}]`],
+              ...walkProvenanceFields({ provenance: walkOverrideProvenance(marker.since) })
             ], "wedged-queue-rollback");
             recordPhaseOverride(sessionPhaseMap, sessionID, { at, from: currentPhase, wedgedHop: marker.phases[0], rolledBackTo: wedgeError.safePoint });
             saveState(sessionID);
@@ -5700,7 +5722,8 @@ async function protocolGateServer(input, options) {
             ["reason", "explicit"],
             ["from", String(currentPhase)],
             ["to", String(currentPhase)],
-            ["queue", `[${(Array.isArray(marker?.phases) ? marker.phases : [marker?.phase]).filter(v => typeof v === "number").join(",")}]`]
+            ["queue", `[${(Array.isArray(marker?.phases) ? marker.phases : [marker?.phase]).filter(v => typeof v === "number").join(",")}]`],
+            ...walkProvenanceFields({ provenance: walkOverrideProvenance(marker?.since) })
           ]);
           recordPhaseOverride(sessionPhaseMap, sessionID, { at, from: currentPhase, to: currentPhase, cleared: true, ...(generationSuffix !== null ? { gen: generationSuffix } : {}) });
           saveState(sessionID);
@@ -5805,7 +5828,8 @@ async function protocolGateServer(input, options) {
           ["reason", "replaced"],
           ["from", String(prevPhase)],
           ["to", String(n)],
-          ["queue", `[${(Array.isArray(replaced?.phases) ? replaced.phases : [replaced?.phase]).filter(v => typeof v === "number").join(",")}]`]
+          ["queue", `[${(Array.isArray(replaced?.phases) ? replaced.phases : [replaced?.phase]).filter(v => typeof v === "number").join(",")}]`],
+          ...walkProvenanceFields({ provenance: walkOverrideProvenance(replaced?.since) })
         ]);
       }
       const since = Date.now();
@@ -5847,7 +5871,8 @@ async function protocolGateServer(input, options) {
         gateRecordEvent("WALK_COMPLETE", [
           ["session", sessionID],
           ["terminal", "REPORT"],
-          ["kind", isMulti ? "hop" : "pin"]
+          ["kind", isMulti ? "hop" : "pin"],
+          ...walkProvenanceFields({ provenance: walkOverrideProvenance(since) })
         ]);
         debug(`WALK_COMPLETE: session ${sessionID} reached terminal REPORT by /phase commit`);
       }
