@@ -1216,6 +1216,133 @@ KD PATHS: knowledge/plan-foo.md`;
     });
   });
 
+  describe("Continuity Token Advisory", () => {
+    // The advisory compares the SCOPE continuity choice with the canonical
+    // artifact on disk at the current session and generation. It logs a gate
+    // record on a mismatch and never refuses the dispatch.
+    const SID = "ses_contadv";
+    const GEN = 4;
+    let knowledgeDir;
+    let stateDir;
+    let priorKnowledgeDir;
+    let priorStateDir;
+    const readLog = () => {
+      try { return readFileSync(join(logDir, "delegation-gate.log"), "utf8"); } catch (_) { return ""; }
+    };
+
+    beforeAll(() => {
+      priorKnowledgeDir = process.env.PROTOCOL_GATE_KNOWLEDGE_DIR;
+      priorStateDir = process.env.PROTOCOL_GATE_STATE_DIR;
+      stateDir = mkdtempSync(join(tmpdir(), "delegation-gate-continuity-state-"));
+      process.env.PROTOCOL_GATE_STATE_DIR = stateDir;
+    });
+
+    afterAll(() => {
+      if (priorKnowledgeDir === undefined) delete process.env.PROTOCOL_GATE_KNOWLEDGE_DIR;
+      else process.env.PROTOCOL_GATE_KNOWLEDGE_DIR = priorKnowledgeDir;
+      if (priorStateDir === undefined) delete process.env.PROTOCOL_GATE_STATE_DIR;
+      else process.env.PROTOCOL_GATE_STATE_DIR = priorStateDir;
+      rmSync(stateDir, { recursive: true, force: true });
+    });
+
+    beforeEach(() => {
+      process.env.DELEGATION_GATE_DEBUG = "1";
+      knowledgeDir = mkdtempSync(join(tmpdir(), "delegation-gate-continuity-"));
+      process.env.PROTOCOL_GATE_KNOWLEDGE_DIR = knowledgeDir;
+      try { rmSync(join(logDir, "delegation-gate.log")); } catch (_) {}
+    });
+
+    afterEach(() => {
+      rmSync(knowledgeDir, { recursive: true, force: true });
+    });
+
+    const writeKd = (name, frontmatter = "status: draft\nsuperseded_by: null") =>
+      writeFileSync(join(knowledgeDir, name), `---\ntitle: t\n${frontmatter}\n---\nbody\n`);
+
+    const dispatchSwarm = async ({ milestone, scope, resultKd }) => {
+      const lines = [
+        "AGENT: artisan",
+        "MODE: swarm",
+        `MILESTONE ID: ${milestone}`,
+        "INTENT KD: knowledge/intent-foo.md",
+        "SESSION DATE: 2026-12-24",
+        `SESSION ID: ${SID}`,
+        `GENERATION: ${GEN}`,
+        `SCOPE: ${scope}`,
+        `RESULT KD: ${resultKd}`,
+        "KD PATHS: knowledge/plan-foo.md",
+      ];
+      const output = { args: { prompt: lines.join("\n") } };
+      await hooks["tool.execute.before"]({ tool: "task", sessionID: SID, callID: "c1" }, output);
+      return output;
+    };
+
+    it("logs an advisory for a fresh: new-task scope naming a live canonical artifact without refusing", async () => {
+      writeKd(`impl-M11-existing-name-${SID}-gen${GEN}.md`);
+      const output = await dispatchSwarm({
+        milestone: "M11",
+        scope: "Continuity: fresh: new-task. Execute milestone M11",
+        resultKd: `knowledge/impl-M11-dispatched-name-${SID}-gen${GEN}.md`,
+      });
+      expect(output.args.prompt, "the dispatch is rendered, not refused").toContain(
+        "Working-tree reconciliation first"
+      );
+      const log = readLog();
+      expect(log, "the gate record names the mismatch").toContain("CONTINUITY ADVISORY");
+      expect(log).toContain("fresh: new-task");
+      expect(log, "the canonical on-disk artifact is named").toContain(
+        `knowledge/impl-M11-existing-name-${SID}-gen${GEN}.md`
+      );
+    });
+
+    it("stays silent for a fresh: new-task scope when the canonical artifact is retired", async () => {
+      writeKd(`impl-M11-superseded-${SID}-gen${GEN}.md`, "status: superseded\nsuperseded_by: null");
+      writeKd(`impl-M12-abandoned-${SID}-gen${GEN}.md`, "status: abandoned\nsuperseded_by: null");
+      writeKd(
+        `impl-M13-superseded-by-${SID}-gen${GEN}.md`,
+        `status: draft\nsuperseded_by: knowledge/impl-M13-replacement-${SID}-gen${GEN}.md`
+      );
+      for (const milestone of ["M11", "M12", "M13"]) {
+        await dispatchSwarm({
+          milestone,
+          scope: `Continuity: fresh: new-task. Execute milestone ${milestone}`,
+          resultKd: `knowledge/impl-${milestone}-dispatch-${SID}-gen${GEN}.md`,
+        });
+      }
+      expect(readLog(), "retired artifacts are exempt from the advisory").not.toContain("CONTINUITY ADVISORY");
+    });
+
+    it("stays silent for a fresh: new-task scope when the canonical artifact is absent", async () => {
+      const output = await dispatchSwarm({
+        milestone: "M11",
+        scope: "Continuity: fresh: new-task. Execute milestone M11",
+        resultKd: `knowledge/impl-M11-absent-${SID}-gen${GEN}.md`,
+      });
+      expect(output.args.prompt).toContain("Working-tree reconciliation first");
+      expect(readLog()).not.toContain("CONTINUITY ADVISORY");
+    });
+
+    it("logs an advisory for a same continuity token with no live canonical artifact", async () => {
+      await dispatchSwarm({
+        milestone: "M11",
+        scope: "Continuity: same. Continue milestone M11",
+        resultKd: `knowledge/impl-M11-absent-${SID}-gen${GEN}.md`,
+      });
+      expect(readLog()).toContain("CONTINUITY ADVISORY");
+      expect(readLog()).toContain("`same`");
+    });
+
+    it("stays silent for a same continuity token when a live canonical artifact exists", async () => {
+      writeKd(`impl-M11-existing-name-${SID}-gen${GEN}.md`);
+      await dispatchSwarm({
+        milestone: "M11",
+        scope: "Continuity: same. Continue milestone M11",
+        resultKd: `knowledge/impl-M11-existing-name-${SID}-gen${GEN}.md`,
+      });
+      expect(readLog()).not.toContain("CONTINUITY ADVISORY");
+    });
+  });
+
   describe("Tool Doc Injection", () => {
     it("injects the delegation format with concrete examples and variable placeholders", async () => {
       const prompt = `AGENT: artisan
