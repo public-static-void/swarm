@@ -8866,14 +8866,50 @@ describe("permission model home and role grants", () => {
   });
 });
 
-// The store-routing guard is one hook on one tool event, so the layer carrying
-// the routing rule states the guarded surface beside it: the hook event, the
-// registered tool surfaces it observes, how curator-route tools write, and the
-// bound that every other channel sits outside the hook by construction. The
-// section is read whole between its heading and the next, so a deleted heading
-// reads as an empty region rather than matching prose elsewhere.
+// The guarded-surface contract names one plugin's hook, its registered tool
+// surfaces, its curator-route handlers and the bound that every other channel
+// sits outside that hook by construction. A hook, a tool surface or a handler
+// is a plugin internal that no agent needs to follow a ground rule, so the
+// contract lives on the knowledge-gate plugin's own documented surface — the
+// header comment a reader of the plugin meets first — while AGENTS.md carries
+// the all-agent ground rule alone. The AGENTS.md section is read whole between
+// its heading and the next, and the plugin surface is its leading comment
+// block, so neither read can match prose elsewhere in the file.
 const STORE_ROUTING_HEADING = "## Store Routing";
-const STORE_ROUTING_FACTS = [
+const STORE_ROUTING_GROUND_RULE_FACTS = [
+  { id: "the curator-managed record fact", pattern: /curator-managed records/i },
+  { id: "the gate-tool write route", pattern: /through the gate's issue and memory tools/i },
+  { id: "the phase that owns the work", pattern: /route it to the phase that owns the work/i },
+  { id: "the direct-edit consequence", pattern: /changes the bytes and leaves the issue unchanged/i },
+];
+const STORE_ROUTING_PLUGIN_INTERNALS = [
+  {
+    id: "the hook event",
+    pattern: /tool\.execute\.before/,
+    sample: "The `tool.execute.before` hook refuses direct store writes.",
+  },
+  {
+    id: "the registered tool surfaces",
+    pattern: /registered tool surfaces/i,
+    sample: "It covers the registered tool surfaces.",
+  },
+  {
+    id: "the curator-route handler path",
+    pattern: /curator-route tools write through their own handlers/i,
+    sample: "Curator-route tools write through their own handlers.",
+  },
+  {
+    id: "the hook bound",
+    pattern: /\bhook\b/i,
+    sample: "Every other channel is outside the hook by construction.",
+  },
+  {
+    id: "the plugin mechanism",
+    pattern: /\bplugin\b/i,
+    sample: "The plugin owns the guard.",
+  },
+];
+const GUARDED_SURFACE_FACTS = [
   { id: "the tool hook event", pattern: /`tool\.execute\.before` hook/ },
   { id: "the registered tool surfaces", pattern: /registered tool surfaces/i },
   {
@@ -8886,52 +8922,92 @@ const STORE_ROUTING_FACTS = [
 function storeRoutingFindings(content) {
   const section = sectionBetween(content, STORE_ROUTING_HEADING, "\n## ");
   if (section === "") return ["AGENTS.md carries no Store Routing section"];
-  const findings = STORE_ROUTING_FACTS.filter((fact) => !fact.pattern.test(section)).map(
+  const findings = STORE_ROUTING_GROUND_RULE_FACTS.filter((fact) => !fact.pattern.test(section)).map(
     (fact) => `AGENTS.md Store Routing is missing ${fact.id}`
   );
+  for (const internal of STORE_ROUTING_PLUGIN_INTERNALS) {
+    if (internal.pattern.test(section)) {
+      findings.push(`AGENTS.md Store Routing carries plugin internal ${internal.id}`);
+    }
+  }
   return [...findings, ...purityFindings(section, "AGENTS.md Store Routing")];
+}
+
+// The plugin's documented surface: its leading comment block, joined into one
+// prose region so a wrapped comment line reads as the sentence it carries.
+function pluginDocumentedSurface(name) {
+  const source = readRoot(join("plugins", name, "index.js"));
+  const lines = [];
+  for (const line of source.split("\n")) {
+    if (!line.startsWith("//")) break;
+    lines.push(line.replace(/^\/\/\s?/, ""));
+  }
+  return lines.join(" ").replace(/\s+/g, " ").trim();
+}
+
+function guardedSurfaceFindings(surface) {
+  if (surface === "") return ["knowledge-gate plugin carries no documented surface"];
+  return GUARDED_SURFACE_FACTS.filter((fact) => !fact.pattern.test(surface)).map(
+    (fact) => `knowledge-gate documented surface is missing ${fact.id}`
+  );
 }
 
 describe("store-routing guarded surface contract", () => {
   const groundRules = readRoot("AGENTS.md");
+  const documentedSurface = pluginDocumentedSurface("knowledge-gate");
 
-  it("states the hook event, the registered tool surfaces, the curator-route handler path and the outside-hook bound", () => {
+  it("keeps the all-agent routing ground rule in AGENTS.md with no plugin internals", () => {
     expect(storeRoutingFindings(groundRules)).toEqual([]);
   });
 
-  it("fails when the section is deleted or hollowed of any one fact", () => {
+  it("states the hook event, the registered tool surfaces, the curator-route handler path and the outside-hook bound on the plugin's documented surface", () => {
+    expect(documentedSurface, "the plugin header must be readable").not.toBe("");
+    expect(guardedSurfaceFindings(documentedSurface)).toEqual([]);
+  });
+
+  it("fails when the AGENTS.md section is deleted, hollowed of a fact, or takes back a plugin internal", () => {
     expect(
       storeRoutingFindings(groundRules.replace(STORE_ROUTING_HEADING, "## Store Notes"))
     ).toContain("AGENTS.md carries no Store Routing section");
 
     const section = sectionBetween(groundRules, STORE_ROUTING_HEADING, "\n## ");
     expect(section, "AGENTS.md must carry the Store Routing section to hollow").not.toBe("");
-    for (const fact of STORE_ROUTING_FACTS) {
+    for (const fact of STORE_ROUTING_GROUND_RULE_FACTS) {
       const match = section.match(fact.pattern);
       expect(match, `"${fact.id}" must appear in Store Routing to strip`).not.toBeNull();
-      const hollowed = section.replace(match[0], "the guard scope");
+      const hollowed = section.replace(match[0], "the record");
       expect(
         storeRoutingFindings(groundRules.replace(section, hollowed)),
         `Store Routing must red without ${fact.id}`
       ).toContain(`AGENTS.md Store Routing is missing ${fact.id}`);
     }
+    for (const internal of STORE_ROUTING_PLUGIN_INTERNALS) {
+      const injected = `${section}\n${internal.sample}\n`;
+      expect(
+        storeRoutingFindings(groundRules.replace(section, injected)),
+        `Store Routing must red when it takes back ${internal.id}`
+      ).toContain(`AGENTS.md Store Routing carries plugin internal ${internal.id}`);
+    }
   });
 
-  it("fails when the bound is reversed and reds a plugin internal in the section", () => {
-    const reversed = groundRules.replace(
+  it("reds the plugin documented surface hollowed of any guarded-surface fact or with the bound reversed", () => {
+    expect(documentedSurface, "the plugin header must be readable").not.toBe("");
+    for (const fact of GUARDED_SURFACE_FACTS) {
+      const match = documentedSurface.match(fact.pattern);
+      expect(match, `"${fact.id}" must appear on the documented surface to strip`).not.toBeNull();
+      const hollowed = documentedSurface.replace(match[0], "the guard scope");
+      expect(
+        guardedSurfaceFindings(hollowed),
+        `the documented surface must red without ${fact.id}`
+      ).toContain(`knowledge-gate documented surface is missing ${fact.id}`);
+    }
+    const reversed = documentedSurface.replace(
       "every other channel is outside the hook by construction",
       "every other channel is inside the hook by construction"
     );
-    expect(storeRoutingFindings(reversed)).toContain(
-      "AGENTS.md Store Routing is missing the outside-hook bound"
+    expect(reversed).not.toEqual(documentedSurface);
+    expect(guardedSurfaceFindings(reversed)).toContain(
+      "knowledge-gate documented surface is missing the outside-hook bound"
     );
-
-    const leaked = groundRules.replace(
-      "every other channel is outside the hook by construction",
-      "every other channel is outside the hook by construction; protocol-gate enforces it"
-    );
-    expect(storeRoutingFindings(leaked)).toEqual([
-      'AGENTS.md Store Routing carries P2 plugin internal token "protocol-gate"',
-    ]);
   });
 });

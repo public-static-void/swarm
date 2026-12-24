@@ -12,6 +12,16 @@
 // 3. Issue surfacing — scans knowledge/issues/ for open items in every phase
 //    and appends the Triage-Notes directive only while the phase is INTENT
 //
+// Store-routing guard: the `tool.execute.before` hook runs over the registered
+// tool surfaces and refuses a direct store write from a role outside that
+// store's curator before the tool runs. Curator-route tools write through
+// their own handlers, and every other channel is outside the hook by
+// construction — a shell command that reaches a store path runs unguarded.
+// The routing rule therefore binds behaviour on every channel, while the hook
+// covers the calls it observes; the guard lives on this plugin's own surface
+// while AGENTS.md carries the all-agent rule that store writes route through
+// the gate's issue and memory tools.
+//
 // Debug enablement (sentinel-first): set KNOWLEDGE_GATE_DEBUG=1 in the
 // environment to enable, or create the `.debug` sentinel file next to the
 // plugin at plugins/knowledge-gate/.debug (absolute: join(PLUGIN_DIR,
