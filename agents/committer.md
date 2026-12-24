@@ -41,51 +41,6 @@ permissions:
     resource: "knowledge/report-*.md"
     effect: allow
   - action: read
-    resource: "knowledge/milestones-*.md"
-    effect: allow
-  - action: read
-    resource: "knowledge/review-*.md"
-    effect: allow
-  - action: read
-    resource: "agents/*.md"
-    effect: allow
-  - action: read
-    resource: "skills/*/SKILL.md"
-    effect: allow
-  - action: read
-    resource: "plugins/*/*.js"
-    effect: allow
-  - action: read
-    resource: "plugins/*/*.json"
-    effect: allow
-  - action: read
-    resource: "plugins/*/templates/*.json"
-    effect: allow
-  - action: read
-    resource: "tests/*.js"
-    effect: allow
-  - action: read
-    resource: "README.md"
-    effect: allow
-  - action: read
-    resource: "AGENTS.md"
-    effect: allow
-  - action: read
-    resource: "package.json"
-    effect: allow
-  - action: read
-    resource: "package-lock.json"
-    effect: allow
-  - action: read
-    resource: "eslint.security.config.mjs"
-    effect: allow
-  - action: read
-    resource: "opencode.json.*.template"
-    effect: allow
-  - action: read
-    resource: ".githooks/pre-commit"
-    effect: allow
-  - action: read
     resource: ".ignore"
     effect: allow
   - action: read
@@ -93,9 +48,6 @@ permissions:
     effect: allow
   - action: read
     resource: ".gitkeep"
-    effect: allow
-  - action: read
-    resource: ".swarm/tmp/*"
     effect: allow
   - action: edit
     resource: "*"
@@ -117,9 +69,6 @@ permissions:
     effect: allow
   - action: edit
     resource: ".gitkeep"
-    effect: allow
-  - action: edit
-    resource: ".swarm/tmp/*"
     effect: allow
   - action: glob
     resource: "*"
@@ -174,9 +123,6 @@ permissions:
     effect: deny
   - action: shell
     resource: "ls*"
-    effect: allow
-  - action: shell
-    resource: "rm .swarm/tmp/*"
     effect: allow
   - action: shell
     resource: "git status*"
