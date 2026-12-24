@@ -1334,12 +1334,14 @@ describe("git force-add staging guard", () => {
 });
 
 // Scratch is the single workspace-relative directory `.swarm/tmp/`. The roles
-// that run commands or clear residue hold the scoped read, write, and removal
-// grants; every other role keeps its KD-only scope. No role holds a broader
-// deletion verb, a clean verb, or a move verb as the scratch route.
+// that run commands and produce proof artifacts hold the scoped read, write,
+// and removal grants — Analyzer, Artisan and Inspector. The Committer holds no
+// scratch grant and no shell verb that edits or removes files; every other role
+// keeps its KD-only scope. No role holds a broader deletion verb, a clean verb,
+// or a move verb as the scratch route.
 const SCRATCH_DIR_PATTERN = ".swarm/tmp/*";
 const SCRATCH_REMOVAL = "rm .swarm/tmp/*";
-const SCRATCH_ROLES = ["analyzer.md", "artisan.md", "committer.md", "inspector.md"];
+const SCRATCH_ROLES = ["analyzer.md", "artisan.md", "inspector.md"];
 
 describe("scratch-scoped removal grant", () => {
   it("holds the scoped removal allow in each scratch role", () => {
@@ -1408,12 +1410,27 @@ describe("scratch-scoped removal grant", () => {
       const readAllows = actionEntries(content, "read")
         .filter((e) => e.mode === "allow")
         .map((e) => e.pattern);
-      if (file === "committer.md") {
-        expect(readAllows, "the committer reads scratch through the scoped allow").toContain(SCRATCH_DIR_PATTERN);
-      } else {
-        expect(readAllows).toContain("*");
-      }
+      expect(readAllows, `${file} reads scratch through its workspace read allow`).toContain("*");
     }
+  });
+
+  it("keeps the committer out of scratch and off file-editing shell verbs", () => {
+    const committer = readAgent("committer.md");
+    const scratchGrants = [
+      ...actionEntries(committer, "read"),
+      ...actionEntries(committer, "edit"),
+      ...bashEntries(committer),
+    ].filter((e) => e.pattern.includes(".swarm/tmp"));
+    expect(scratchGrants).toEqual([]);
+    const fileVerbs = bashEntries(committer)
+      .filter((e) => e.mode === "allow")
+      .map((e) => e.pattern)
+      .filter((p) => /^(rm|cp|mv|mkdir|echo|touch)\b/.test(p));
+    expect(fileVerbs).toEqual([]);
+    const cleanVerbs = bashEntries(committer).filter(
+      (e) => e.mode === "allow" && e.pattern.startsWith("git clean")
+    );
+    expect(cleanVerbs).toEqual([]);
   });
 });
 
@@ -1450,35 +1467,42 @@ describe("committer plan/spec read contract", () => {
 });
 
 // Read scope admits the artifacts each role must verify: the Artisan reads the
-// INTENT KD, the Committer reads the lifecycle KDs its work cites plus the
-// paths in its commit payload, and the Inspector and Habit Builder read the
-// workflow files and doctrine carriers they verify. The grants are explicit
-// allowlist entries inside the working directory — the external-directory
-// posture stays a blanket deny — and the Committer's write/edit stays denied on
-// those paths. The table is the enumerated read-scope exception list the
-// working-directory posture pin records.
+// INTENT KD, and the Inspector and Habit Builder read the workflow files and
+// doctrine carriers they verify. The grants are explicit allowlist entries
+// inside the working directory — the external-directory posture stays a blanket
+// deny. The Committer reads only the KDs its role needs, its pre-existing KD
+// allowlist with the INTENT KD and its own checkpoint KDs among them; the
+// milestone, review, payload and scratch read families are withheld, its
+// write/edit scope stays off those paths, and its shell surface carries no
+// file-editing or file-removing verb. The table is the enumerated read-scope
+// exception list the working-directory posture pin records.
 const READ_SCOPE_GRANTS = {
   "artisan.md": ["knowledge/intent-*.md"],
-  "committer.md": [
-    "knowledge/milestones-*.md",
-    "knowledge/review-*.md",
-    "agents/*.md",
-    "skills/*/SKILL.md",
-    "plugins/*/*.js",
-    "plugins/*/*.json",
-    "plugins/*/templates/*.json",
-    "tests/*.js",
-    "README.md",
-    "AGENTS.md",
-    "package.json",
-    "package-lock.json",
-    "eslint.security.config.mjs",
-    "opencode.json.*.template",
-    ".githooks/pre-commit",
-  ],
   "inspector.md": [".github/workflows/*.yml", ".github/workflows/*.yaml"],
   "habit-builder.md": [".github/workflows/*.yml", ".github/workflows/*.yaml", "skills/*/SKILL.md"],
 };
+
+// The read families the committer is withheld from: the milestone registry,
+// the review KDs, the commit-payload paths and the scratch directory. Its read
+// allowlist carries the KD types its role needs and nothing from this set.
+const COMMITTER_WITHHELD_READ = [
+  "knowledge/milestones-*.md",
+  "knowledge/review-*.md",
+  "agents/*.md",
+  "skills/*/SKILL.md",
+  "plugins/*/*.js",
+  "plugins/*/*.json",
+  "plugins/*/templates/*.json",
+  "tests/*.js",
+  "README.md",
+  "AGENTS.md",
+  "package.json",
+  "package-lock.json",
+  "eslint.security.config.mjs",
+  "opencode.json.*.template",
+  ".githooks/pre-commit",
+  ".swarm/tmp/*",
+];
 
 function readGrantRule(pattern) {
   return `  - action: read\n    resource: "${pattern}"\n    effect: allow\n`;
@@ -1512,8 +1536,13 @@ describe("role read scope for the payload and lifecycle KDs", () => {
     }
   });
 
-  it("keeps the committer write and edit scope off the payload and lifecycle paths", () => {
-    const editAllows = actionEntries(readAgent("committer.md"), "edit")
+  it("keeps the committer read and edit scope off the milestone, review, payload and scratch paths", () => {
+    const committer = readAgent("committer.md");
+    const readAllows = actionEntries(committer, "read")
+      .filter((e) => e.mode === "allow")
+      .map((e) => e.pattern);
+    expect(COMMITTER_WITHHELD_READ.filter((p) => readAllows.includes(p))).toEqual([]);
+    const editAllows = actionEntries(committer, "edit")
       .filter((e) => e.mode === "allow")
       .map((e) => e.pattern);
     expect(editAllows).toEqual([
@@ -1523,10 +1552,18 @@ describe("role read scope for the payload and lifecycle KDs", () => {
       ".ignore",
       ".gitignore",
       ".gitkeep",
-      ".swarm/tmp/*",
     ]);
-    const overlap = READ_SCOPE_GRANTS["committer.md"].filter((p) => editAllows.includes(p));
-    expect(overlap).toEqual([]);
+    expect(COMMITTER_WITHHELD_READ.filter((p) => editAllows.includes(p))).toEqual([]);
+  });
+
+  it("keeps the committer's reads to the KDs its role needs", () => {
+    const readAllows = actionEntries(readAgent("committer.md"), "read")
+      .filter((e) => e.mode === "allow")
+      .map((e) => e.pattern);
+    expect(readAllows).toEqual(
+      expect.arrayContaining(["knowledge/intent-*.md", "knowledge/checkpoint-*.md"])
+    );
+    expect(readAllows).not.toContain("*");
   });
 
   it("keeps every read-scope exception workspace-relative with no external_directory allow", () => {
