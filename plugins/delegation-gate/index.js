@@ -625,6 +625,93 @@ function expandKdPaths(kdPathsValue, sessionId, generation) {
   return { value: merged.join(", "), hasToken, listedCount: merged.length };
 }
 
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// A retired artifact is one whose frontmatter marks it superseded or
+// abandoned: status superseded/abandoned, a non-null superseded_by, or an
+// explicit abandonment flag. Retired artifacts are not live evidence for a
+// continuity choice, so the advisory treats them as absent.
+function isRetiredArtifact(content) {
+  const block = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!block) return false;
+  const field = (name) => {
+    const match = block[1].match(new RegExp(`^${name}\\s*:\\s*(.*)$`, "mi"));
+    return match ? match[1].trim().replace(/^["']|["']$/g, "") : null;
+  };
+  const status = (field("status") || "").toLowerCase();
+  if (status === "superseded" || status === "abandoned") return true;
+  const supersededBy = (field("superseded_by") || "").toLowerCase();
+  if (supersededBy && supersededBy !== "null" && supersededBy !== "~" && supersededBy !== "none") return true;
+  const abandoned = (field("abandoned") || "").toLowerCase();
+  return abandoned === "true" || abandoned === "yes" || abandoned === "1";
+}
+
+// Canonical identity for continuity comparison: an impl KD keys on the SWARM
+// registry row's milestone token, every other KD type on its fixed naming
+// stem. Raw path strings are never compared, so one artifact dispatched under
+// a different descriptive name still resolves to the same identity.
+function canonicalArtifactKey(kdPath, sessionId, milestoneId) {
+  const file = String(kdPath).split(/[\\/]/).pop() || "";
+  let stem = file.replace(/\.md$/i, "");
+  if (sessionId) {
+    stem = stem.replace(new RegExp(`-${escapeRegExp(sessionId)}(?:-gen\\d+)?$`, "i"), "");
+  }
+  stem = stem.replace(/-gen\d+$/i, "");
+  const lower = stem.toLowerCase();
+  if (lower.startsWith("impl-")) {
+    const rest = lower.slice("impl-".length);
+    const milestone = String(milestoneId || "").toLowerCase();
+    if (milestone && rest.startsWith(`${milestone}-`)) return `impl:${milestone}`;
+    return `impl:${rest.split("-")[0]}`;
+  }
+  return lower;
+}
+
+// Returns the on-disk path of a live current-session/current-generation
+// artifact matching the RESULT KD's canonical identity, or null when the
+// canonical artifact is absent or only retired versions exist.
+function findLiveCanonicalArtifact(resultKd, sessionId, generation, milestoneId) {
+  if (!resultKd || !sessionId) return null;
+  const wanted = canonicalArtifactKey(resultKd, sessionId, milestoneId);
+  for (const kdPath of listSessionKdPaths(sessionId, generation)) {
+    if (canonicalArtifactKey(kdPath, sessionId, milestoneId) !== wanted) continue;
+    let content;
+    try {
+      content = readFileSync(join(getKnowledgeDir(), kdPath.split("/").pop()), "utf8");
+    } catch (_) {
+      continue;
+    }
+    if (!isRetiredArtifact(content)) return kdPath;
+  }
+  return null;
+}
+
+// Compares the SCOPE continuity token against result_kd existence at the
+// current session/generation. Advisory only: returns the gate-record strings
+// to warn with, and never refuses a dispatch. A `fresh: new-task` token beside
+// a live canonical artifact, or a `same` token beside an absent or retired
+// one, is the mismatch the artifact-identity test decides.
+function continuityAdvisoryFindings(fields, generation) {
+  const scope = fields.scope || "";
+  const freshNewTask = /\bfresh:\s*new-task\b/i.test(scope);
+  const sameToken = /\bcontinuity\b[^.\n]{0,40}?\bsame\b/i.test(scope);
+  if (!fields.result_kd || !fields.session_id || (!freshNewTask && !sameToken)) return [];
+  const live = findLiveCanonicalArtifact(fields.result_kd, fields.session_id, generation, fields.milestone_id);
+  if (freshNewTask && live) {
+    return [
+      `CONTINUITY ADVISORY: SCOPE records \`fresh: new-task\` but a live current-session/current-generation artifact exists at the canonical name (${live}) — the artifact-identity test decides continuity \`same\` for a live artifact; dispatch proceeds`,
+    ];
+  }
+  if (sameToken && !live) {
+    return [
+      `CONTINUITY ADVISORY: SCOPE records \`same\` but no live current-session/current-generation artifact exists at the canonical name for ${fields.result_kd} — the artifact-identity test decides \`fresh: new-task\` for an absent or retired artifact; dispatch proceeds`,
+    ];
+  }
+  return [];
+}
+
 function validateKDPath(path) {
   // Accept knowledge/<name>.md where name may contain letters, digits, hyphens,
   // underscores, dots, and slashes (subdirectory paths). Reject globs (*),
@@ -1058,6 +1145,19 @@ async function delegationGateServer(input, options) {
           if (expanded.listedCount < onDiskCount) {
             warn(`KD PATHS under-enumeration: ${expanded.listedCount} listed vs ${onDiskCount} on-disk lifecycle KDs for ${fields.session_id} — pass SESSION_KDS to enumerate every current-generation KD`);
           }
+        }
+      }
+
+      // Continuity-token advisory: compare the SCOPE continuity choice with the
+      // canonical artifact's on-disk state at the current session and
+      // generation. Non-blocking — a disagreeing token logs a gate record and
+      // the dispatch proceeds.
+      if (fields.result_kd && fields.session_id) {
+        const continuityGeneration = fields.generation !== undefined && fields.generation !== ""
+          ? fields.generation
+          : resolveLifecycleGeneration(fields.session_id);
+        for (const finding of continuityAdvisoryFindings(fields, continuityGeneration)) {
+          warn(finding);
         }
       }
 
