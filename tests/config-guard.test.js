@@ -3794,6 +3794,62 @@ const KD_SYSTEM_LOAD_SENTENCE = "Load the `kd-system` skill before the continuit
 const CONTINUITY_CARRIER_SENTENCE =
   "Apply the artifact-identity test in the loaded `kd-system` skill under its `## Artifact Identity Test` heading: that section holds the criterion that decides whether the dispatch targets an existing artifact or a new task.";
 
+// The framing aim lives in two homes: the review criterion a reviewer applies
+// to the change, and the writing guidance a documenter follows before writing
+// it. Both state the expected-action property, and the guidance home carries
+// why negative framing fails — a prohibition leaves the action to be inferred.
+const FRAMING_CRITERION_FACTS = [
+  "behavioral instruction as the expected action",
+  "a prohibition is restated as the behavior it wants performed",
+];
+const FRAMING_GUIDANCE_FACTS = [
+  "Frame each behavioral instruction as the expected action",
+  "leaves the action the reader performs to be inferred",
+];
+
+function missingFramingFacts(region, facts) {
+  return facts.filter((fact) => !region.includes(fact));
+}
+
+describe("the framing aim is carried by the review criterion and the guidance home", () => {
+  const review = readRoot(join("skills", "code-review-skill", "SKILL.md"));
+  const guidance = readRoot(join("skills", "documentation-guidance", "SKILL.md"));
+  const framing = sectionBetween(review, "### Instruction Framing", "\n### ");
+  const guidanceBody = sectionBetween(guidance, "## Documentation", "\n## ");
+
+  it("states the expected-action criterion in the review skill", () => {
+    expect(framing, "code-review-skill must carry the Instruction Framing section").not.toBe("");
+    expect(missingFramingFacts(framing, FRAMING_CRITERION_FACTS), "the criterion states the aim").toEqual([]);
+  });
+
+  it("states why negative framing fails at the writing-guidance home", () => {
+    expect(guidanceBody, "documentation-guidance must carry the Documentation section").not.toBe("");
+    expect(missingFramingFacts(guidanceBody, FRAMING_GUIDANCE_FACTS), "the guidance states why").toEqual([]);
+  });
+
+  it("reds each home hollowed of the fact that carries the aim", () => {
+    for (const fact of FRAMING_CRITERION_FACTS) {
+      const hollowed = framing.split(fact).join("the behavior");
+      expect(missingFramingFacts(hollowed, FRAMING_CRITERION_FACTS), `the criterion reds without ${fact}`).not.toEqual(
+        []
+      );
+    }
+    for (const fact of FRAMING_GUIDANCE_FACTS) {
+      const hollowed = guidanceBody.split(fact).join("the action");
+      expect(missingFramingFacts(hollowed, FRAMING_GUIDANCE_FACTS), `the guidance reds without ${fact}`).not.toEqual(
+        []
+      );
+    }
+  });
+
+  it("reds a guidance sentence that restates the prohibition instead of the action", () => {
+    // Injected offender: a sentence describing only what to stop carries none
+    // of the property or the why, so the fact set separates it from the rule.
+    const prohibitionOnly = "Write the documentation without negative phrasing.";
+    expect(missingFramingFacts(prohibitionOnly, FRAMING_GUIDANCE_FACTS)).toEqual(FRAMING_GUIDANCE_FACTS);
+  });
+});
+
 describe("the continuity teaching sites load the kd-system skill before the choice", () => {
   function redispatchTeachingSites() {
     return [
