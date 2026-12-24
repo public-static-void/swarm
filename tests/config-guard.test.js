@@ -3480,7 +3480,23 @@ function enforcementRegion(content) {
 
 // A rule 4 or rule 6 that states the qualifying row's provenance admits that
 // row and keeps the FAIL for the rest. One that drops a provenance fact, or the
-// FAIL, is the widening this pin exists to catch.
+// FAIL, is the widening this pin exists to catch; so is a sentence added beside
+// the facts that widens the exemption to deferred rows generally, because a
+// rule can keep every provenance fact and still admit unverified rows.
+const GENERAL_EXEMPTION_PATTERNS = [
+  /\b(?:any|every|all)\s+deferred\s+rows?[^.\n]*\b(?:stand|stands|exempt|excused|admitted|accepted|pass|passes|green)\b/i,
+  /\bdeferred\s+rows?\s+(?:generally|as a class)\b/i,
+  /\bexempts?\s+deferred\s+rows?\b/i,
+];
+
+function generalExemptionFindings(content) {
+  return GENERAL_EXEMPTION_PATTERNS.filter((pattern) => pattern.test(content)).map(String);
+}
+
+function missingDeferralFacts(content, extras) {
+  return [...DEFERRAL_PROVENANCE_FACTS, ...extras].filter((fact) => !content.includes(fact));
+}
+
 function deferralRuleFindings(region) {
   const rule4 = numberedRule(region, 4);
   const rule6 = numberedRule(region, 6);
@@ -3497,6 +3513,9 @@ function deferralRuleFindings(region) {
     }
     if (!rule.includes("FAIL")) findings.push(`${label} does not state the FAIL`);
     if (!/every other/i.test(rule)) findings.push(`${label} does not keep the FAIL for every other row`);
+  }
+  for (const hit of generalExemptionFindings(region)) {
+    findings.push(`the exemption widens past the qualifying row: ${hit}`);
   }
   return findings;
 }
@@ -3531,10 +3550,30 @@ describe("review-gate deferral provenance", () => {
 
   it("states the same provenance criterion in the review checklist", () => {
     expect(checklist, "code-review-skill must carry a Testing and Traceability section").not.toBe("");
-    const missing = [...DEFERRAL_PROVENANCE_FACTS, "every other unchecked row is a FAIL"].filter(
-      (fact) => !checklist.includes(fact)
-    );
-    expect(missing).toEqual([]);
+    expect(
+      missingDeferralFacts(checklist, ["every other unchecked row is a FAIL"]),
+      "the criterion states the provenance facts and the FAIL"
+    ).toEqual([]);
+  });
+
+  it("bounds the exemption to the qualifying row at the rules and the checklist criterion", () => {
+    for (const [site, text, extras] of [
+      ["verification-gates rules", rules, ["FAIL", "Every other"]],
+      ["code-review checklist", checklist, ["every other unchecked row is a FAIL"]],
+    ]) {
+      expect(text, `${site} must be readable — an empty read makes the boundary check vacuous`).not.toBe("");
+      expect(generalExemptionFindings(text), `${site} keeps the exemption bounded`).toEqual([]);
+      const widened = `${text}\n\nAny deferred row stands as recorded and passes.`;
+      expect(generalExemptionFindings(widened), `${site} reds on an added general-exemption sentence`).not.toEqual(
+        []
+      );
+      expect(
+        missingDeferralFacts(widened, extras),
+        `${site} still states every provenance fact in the widened text, so the added sentence is what reds`
+      ).toEqual([]);
+    }
+    const widenedRules = `${rules}\n\nAny deferred row stands as recorded and passes.`;
+    expect(deferralRuleFindings(widenedRules), "the rule findings red on the widened exemption").not.toEqual([]);
   });
 
   it("states the criterion in the reviewer's own words", () => {
@@ -3677,6 +3716,39 @@ function missingSectionFacts(section, facts) {
   return facts.filter((fact) => !section.includes(fact));
 }
 
+// The identity test's boundary decides continuity from the canonical artifact's
+// live state: a path string alone carries no identity, and an abandoned or
+// superseded artifact is retired rather than live. A sentence added beside the
+// stated facts that widens either side — a matching path string deciding
+// identity, or a superseded artifact counting as live — makes the test admit a
+// wrong continuity value, so the boundary pin reds on it.
+const IDENTITY_BOUNDARY_FACTS = [
+  "Record continuity `same` when a live artifact exists at that canonical name",
+  "Record continuity `fresh: new-task` when the canonical artifact is absent",
+  "explicitly marked abandoned or superseded",
+];
+
+const IDENTITY_BOUNDARY_OFFENDERS = [
+  {
+    label: "a matching path string decides identity",
+    sentence: "A matching path string is the identity.",
+    pattern: /matching path strings? (?:is|are|decides|carries) (?:the )?identity/i,
+  },
+  {
+    label: "a superseded artifact counts as live",
+    sentence: "A superseded artifact counts as a live artifact.",
+    pattern: /(?:superseded|abandoned) artifact counts as (?:a )?(?:live|current)/i,
+  },
+];
+
+function identityBoundaryFindings(section) {
+  const findings = missingSectionFacts(section, IDENTITY_BOUNDARY_FACTS);
+  for (const offender of IDENTITY_BOUNDARY_OFFENDERS) {
+    if (offender.pattern.test(section)) findings.push(offender.label);
+  }
+  return findings;
+}
+
 describe("kd-system amend and identity doctrine", () => {
   const kdSystem = readRoot(join("skills", "kd-system", "SKILL.md"));
   const amendSection = kdSkillSection(kdSystem, "## Amending and Replacing a KD");
@@ -3711,6 +3783,40 @@ describe("kd-system amend and identity doctrine", () => {
   it("states the canonicalization terms in the identity section", () => {
     for (const term of ["registry row", "scope delta", "abandoned"]) {
       expect(identitySection, `the identity section states ${term}`).toContain(term);
+    }
+  });
+
+  it("states the boundary outcomes that decide continuity", () => {
+    expect(identitySection, "the section must be readable — an empty read makes the boundary check vacuous").not.toBe(
+      ""
+    );
+    expect(
+      missingSectionFacts(identitySection, IDENTITY_BOUNDARY_FACTS),
+      "the identity section states both continuity outcomes and the retirement exemption"
+    ).toEqual([]);
+    expect(identityBoundaryFindings(identitySection), "the identity boundary holds as stated").toEqual([]);
+  });
+
+  it("reds the identity section hollowed of a boundary outcome", () => {
+    for (const fact of IDENTITY_BOUNDARY_FACTS) {
+      const hollowed = identitySection.split(fact).join("the artifact");
+      expect(missingSectionFacts(hollowed, [fact]), `the identity section must red without ${fact}`).toEqual([fact]);
+    }
+  });
+
+  it("reds a widened identity claim appended beside the stated facts", () => {
+    // Injected offender: each sentence keeps every stated fact present, so the
+    // boundary patterns are what red when the identity test is widened to a
+    // raw path comparison or a retired artifact counted as live.
+    for (const offender of IDENTITY_BOUNDARY_OFFENDERS) {
+      const widened = `${identitySection}\n${offender.sentence}`;
+      expect(
+        missingSectionFacts(widened, ARTIFACT_IDENTITY_FACTS),
+        "the stated identity facts stay present when the claim is added"
+      ).toEqual([]);
+      expect(identityBoundaryFindings(widened), `the boundary pin reds on ${offender.label}`).toContain(
+        offender.label
+      );
     }
   });
 });
@@ -4431,6 +4537,37 @@ const HALT_ROUTE_PHRASES = [
   "rewrite-dont-stop",
 ];
 
+// Each halt route lives in the section that owns its procedure. An absence-only
+// pin over the Entry Point kept the split but left a deleted route undetected,
+// so the presence side reads each route in its own home beside that absence.
+const HALT_ROUTE_HOMES = [
+  {
+    phrase: "Wait for user input before proceeding.",
+    label: "Failure Handling wait route",
+    read: (overseer) => sectionBetween(overseer, "### Failure Handling", "\n**Wrong-agent rejection**"),
+  },
+  {
+    phrase: "hold while awaiting that override",
+    label: "User pushback hold route",
+    read: (overseer) => sectionBetween(overseer, "**User pushback**", "\n## Delegation Rules"),
+  },
+  {
+    phrase: "rewrite-dont-stop",
+    label: "Dispatch Discipline rewrite route",
+    read: (overseer) => sectionBetween(overseer, "### Dispatch Discipline", "\n## Context Marker"),
+  },
+];
+
+function haltRouteFindings(overseer) {
+  const findings = [];
+  for (const route of HALT_ROUTE_HOMES) {
+    const home = route.read(overseer);
+    if (!home) findings.push(`${route.label} section is missing`);
+    else if (!home.includes(route.phrase)) findings.push(`${route.label} section does not state ${route.phrase}`);
+  }
+  return findings;
+}
+
 function entryPointRegion(overseer) {
   return sectionBetween(overseer, "### Entry Point", "### Status Surface");
 }
@@ -4478,6 +4615,32 @@ describe("entry-point turn criterion", () => {
     const region = entryPointRegion(readAgent("overseer.md"));
     for (const phrase of HALT_ROUTE_PHRASES) {
       expect(region, `the Entry Point restates ${phrase}`).not.toContain(phrase);
+    }
+  });
+
+  it("keeps each halt route present in its own section beside the Entry Point absence case", () => {
+    const overseer = readAgent("overseer.md");
+    expect(HALT_ROUTE_HOMES.map((route) => route.phrase), "every halted route has a home entry").toEqual(
+      HALT_ROUTE_PHRASES
+    );
+    expect(haltRouteFindings(overseer), "each halt route stands in its own section").toEqual([]);
+    const region = entryPointRegion(overseer);
+    for (const route of HALT_ROUTE_HOMES) {
+      expect(region, `the Entry Point leaves ${route.phrase} to its own section`).not.toContain(route.phrase);
+    }
+  });
+
+  it("reds a halt route removed from its own section while the Entry Point stays free of it", () => {
+    const overseer = readAgent("overseer.md");
+    for (const route of HALT_ROUTE_HOMES) {
+      const removed = overseer.replace(route.phrase, "the route");
+      expect(removed, `overseer.md must carry ${route.phrase} to remove`).not.toEqual(overseer);
+      expect(entryPointRegion(removed), `the Entry Point still leaves ${route.phrase} out`).not.toContain(
+        route.phrase
+      );
+      expect(haltRouteFindings(removed), `a ${route.label} removed from its section reds`).toEqual([
+        `${route.label} section does not state ${route.phrase}`,
+      ]);
     }
   });
 });
