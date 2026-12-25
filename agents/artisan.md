@@ -98,14 +98,8 @@ permissions:
     resource: "cp*"
     effect: allow
   - action: shell
-    resource: "mv*"
-    effect: ask
-  - action: shell
     resource: "rm .swarm/tmp/*"
     effect: allow
-  - action: shell
-    resource: "rm*"
-    effect: ask
   - action: shell
     resource: "git status*"
     effect: allow

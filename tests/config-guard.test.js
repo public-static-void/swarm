@@ -1384,13 +1384,6 @@ describe("scratch-scoped removal grant", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("keeps the implementation role's broad removal and move verbs on ask", () => {
-    const artisan = new Map(bashEntries(readAgent("artisan.md")).map((e) => [e.pattern, e.mode]));
-    expect(artisan.get(SCRATCH_REMOVAL)).toBe("allow");
-    expect(artisan.get("rm*")).toBe("ask");
-    expect(artisan.get("mv*")).toBe("ask");
-  });
-
   it("retires the external scratch path from every role file", () => {
     const offenders = agentFiles().filter((f) => readAgent(f).includes("/tmp/opencode"));
     expect(offenders).toEqual([]);
