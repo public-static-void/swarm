@@ -1460,8 +1460,8 @@ describe("committer plan/spec read contract", () => {
 });
 
 // Read scope admits the artifacts each role must verify: the Artisan reads the
-// INTENT KD, and the Inspector and Habit Builder read the workflow files and
-// doctrine carriers they verify. The grants are explicit allowlist entries
+// INTENT KD, the Inspector reads the workflow files it verifies, and the Habit
+// Builder reads the skills doctrine only. The grants are explicit allowlist entries
 // inside the working directory — the external-directory posture stays a blanket
 // deny. The Committer reads only the KDs its role needs, its pre-existing KD
 // allowlist with the INTENT KD and its own checkpoint KDs among them; the
@@ -1472,7 +1472,7 @@ describe("committer plan/spec read contract", () => {
 const READ_SCOPE_GRANTS = {
   "artisan.md": ["knowledge/intent-*.md"],
   "inspector.md": [".github/workflows/*.yml", ".github/workflows/*.yaml"],
-  "habit-builder.md": [".github/workflows/*.yml", ".github/workflows/*.yaml", "skills/*/SKILL.md"],
+  "habit-builder.md": ["skills/*/SKILL.md"],
 };
 
 // The read families the committer is withheld from: the milestone registry,
@@ -1497,8 +1497,19 @@ const COMMITTER_WITHHELD_READ = [
   ".swarm/tmp/*",
 ];
 
-function readGrantRule(pattern) {
-  return `  - action: read\n    resource: "${pattern}"\n    effect: allow\n`;
+// A standalone permissions document in the v2 action / resource / effect rule
+// schema whose read allows are exactly the patterns given. The red case reads
+// the detector through this fixture instead of through a role file's bytes:
+// the fixture carries its own quoting, indentation and rule order, so the
+// guard's red capability turns on the parsed rule set and not on the layout a
+// role file happens to use.
+function permissionsDocument(readAllowPatterns) {
+  const lines = ["---", "permissions:", "  - action: read", '    resource: "*"', "    effect: deny"];
+  for (const pattern of readAllowPatterns) {
+    lines.push("  - action: read", `    resource: "${pattern}"`, "    effect: allow");
+  }
+  lines.push("---", "");
+  return lines.join("\n");
 }
 
 function missingReadGrants(file, content) {
@@ -1519,12 +1530,12 @@ describe("role read scope for the payload and lifecycle KDs", () => {
 
   it("reds a role that drops one read grant", () => {
     for (const [file, patterns] of Object.entries(READ_SCOPE_GRANTS)) {
-      const content = readAgent(file);
       for (const pattern of patterns) {
-        const block = readGrantRule(pattern);
-        expect(content, `${file} must carry the "${pattern}" grant to strip`).toContain(block);
-        const stripped = content.replace(block, "");
-        expect(missingReadGrants(file, stripped)).toContain(pattern);
+        const fixture = permissionsDocument(patterns.filter((p) => p !== pattern));
+        expect(
+          missingReadGrants(file, fixture),
+          `${file} must report the omitted "${pattern}" grant`
+        ).toContain(pattern);
       }
     }
   });
