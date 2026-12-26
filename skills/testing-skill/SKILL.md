@@ -24,6 +24,14 @@ Covers comprehensive testing strategy across all levels of the test pyramid: uni
 
 Tests verify behavior — what the code does — rather than the wording of rules, docs, or comments. A suite that asserts exact prose breaks on any legitimate reframe and grows without adding coverage.
 
+Classify every assertion by its subject before choosing its shape:
+
+- Executable behavior — a function, parser, renderer, or lint rule: assert its returned value, rendered output, or emitted finding.
+- Config data — a role definition's metadata, a manifest, or an ignore file: parse it to a data model and assert the parsed structure or the capability derived from it, never the raw layout, quoting, or rule order.
+- Instruction prose — a rule, skill, or guidance sentence: assert it only through an executable consumer that reads the text; absent such a consumer, the sentence itself is not a behavioral assertion.
+
+Every assertion passes two decisive tests: a reframe that preserves the semantic contract — formatting, quoting, indentation, rule order, or sentence wording — leaves the test green, and a change to the contract turns it red.
+
 - Group tests by behavior — one test group per behavior, with each test covering one meaningful case of that behavior.
 - Name each test after the behavior it verifies, e.g., `rejects orders with zero quantity`.
 - Test names and comments describe behavior — requirement-ID codes (R/AC/M) and issue-number tokens (`issue-\d+`) live in the REVIEW traceability matrix, keeping test files readable and reframes cheap. The `noMetaMarker` lint rule enforces this in plugin and test code.
