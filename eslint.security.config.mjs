@@ -2,7 +2,9 @@
 // eslint-plugin-security's recommended rules are warn-level, so warnings are scan
 // findings and only errors block. The prose guards below police process-workflow
 // markers and metadata comments; behavioral wording is judged by the property
-// criteria in the review skill, so no word-list rule is wired here.
+// criteria in the review skill, so no word-list rule is wired here. The
+// assertion-shape guard is structural too: it reads the literal operand's line
+// breaks, never its words.
 import security from 'eslint-plugin-security'
 
 // Minimal text parser: ESLint needs a parse result; the rule reads source lines
@@ -124,6 +126,64 @@ const sourceMetaMarkerConfig = {
   rules: { 'meta-marker/no-meta-marker': 'error' },
 }
 
+// ── no-verbatim-assertion: structural assertion-shape backstop ───────────────
+// Flags an inline string-literal expected operand that carries a line break
+// (a literal newline or a \n escape) passed to `.toContain` or `.toMatch`.
+// The rule reads the AST call shape rather than the literal's words: a lexical
+// detector would repeat the retired word-list failure and flag computed output,
+// so variables, rendered output, array members and regex literals stay
+// unflagged. Backstop only — a literal held in a variable is out of reach.
+const VERBATIM_ASSERTION_MATCHERS = new Set(['toContain', 'toMatch'])
+
+const noVerbatimAssertion = {
+  meta: {
+    type: 'problem',
+    docs: {
+      description:
+        'Reject inline multi-line string literals as expected operands of toContain and toMatch',
+    },
+    messages: {
+      verbatim:
+        'String literal expected operand spans lines — assert parsed structure or computed output instead of passing a literal block to .{{matcher}}().',
+    },
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const callee = node.callee
+        if (!callee || callee.type !== 'MemberExpression') return
+        let matcher = null
+        if (callee.computed) {
+          if (
+            callee.property &&
+            callee.property.type === 'Literal' &&
+            typeof callee.property.value === 'string'
+          ) {
+            matcher = callee.property.value
+          }
+        } else if (callee.property && callee.property.type === 'Identifier') {
+          matcher = callee.property.name
+        }
+        if (!VERBATIM_ASSERTION_MATCHERS.has(matcher)) return
+        const expected = node.arguments[0]
+        if (!expected || expected.type !== 'Literal' || typeof expected.value !== 'string') return
+        if (!/\r|\n/.test(expected.value)) return
+        context.report({
+          node: expected,
+          messageId: 'verbatim',
+          data: { matcher },
+        })
+      },
+    }
+  },
+}
+
+const assertionShapeConfig = {
+  files: ['tests/**/*.js'],
+  plugins: { 'assertion-shape': { rules: { 'no-verbatim-assertion': noVerbatimAssertion } } },
+  rules: { 'assertion-shape/no-verbatim-assertion': 'error' },
+}
+
 // ── no-meta-marker-prose: docs-surface extension ─────────────────────────────
 // Same token list over agent and skill prose. Three exclusions keep template
 // and example content scannable: fenced blocks hold example data (mirroring
@@ -239,8 +299,9 @@ const metadataCommentConfig = {
 export default [
   security.configs.recommended,
   sourceMetaMarkerConfig,
+  assertionShapeConfig,
   proseMetaMarkerConfig,
   metadataCommentConfig,
 ]
 
-export { noMetaMarker, noMetaMarkerProse, noMetadataComment }
+export { noMetaMarker, noMetaMarkerProse, noMetadataComment, noVerbatimAssertion }

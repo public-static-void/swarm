@@ -3,6 +3,7 @@ import securityConfig, {
   noMetaMarker,
   noMetaMarkerProse,
   noMetadataComment,
+  noVerbatimAssertion,
 } from "../eslint.security.config.mjs";
 
 // Rule-level pins for the workflow-token guard: the JavaScript comment/label
@@ -29,6 +30,32 @@ function comment(value, line = 1) {
 
 function proseSource(lines) {
   return { lines };
+}
+
+function expectedLiteral(value) {
+  return { type: "Literal", value, loc: { start: { line: 1, column: 0 } } };
+}
+
+function matcherCall(matcher, argument) {
+  return {
+    type: "CallExpression",
+    callee: {
+      type: "MemberExpression",
+      computed: false,
+      object: { type: "CallExpression" },
+      property: { type: "Identifier", name: matcher },
+    },
+    arguments: [argument],
+    loc: { start: { line: 1, column: 0 } },
+  };
+}
+
+function collectCallReports(rule, call) {
+  const reports = [];
+  const context = { report: (entry) => reports.push(entry) };
+  const visitors = rule.create(context);
+  visitors[call.type](call);
+  return reports;
 }
 
 describe("comment and label marker guard", () => {
@@ -198,6 +225,63 @@ describe("metadata-comment guard for agent and skill frontmatter", () => {
   });
 });
 
+// The assertion-shape rule is a structural backstop: it flags a multi-line
+// string-literal expected operand passed to toContain/toMatch and leaves
+// computed output, array members and regex literals alone. The cases drive the
+// exported rule through the CallExpression visitor shape ESLint calls.
+describe("assertion-shape guard for inline literal operands", () => {
+  it("flags a multi-line literal operand passed to toContain", () => {
+    const reports = collectCallReports(
+      noVerbatimAssertion,
+      matcherCall(
+        "toContain",
+        expectedLiteral('  - action: read\n    resource: "*"\n    effect: allow\n')
+      )
+    );
+    expect(reports).toHaveLength(1);
+    expect(reports[0].messageId).toBe("verbatim");
+    expect(reports[0].data.matcher).toBe("toContain");
+  });
+
+  it("flags a newline escape in a literal operand passed to toMatch", () => {
+    const reports = collectCallReports(
+      noVerbatimAssertion,
+      matcherCall("toMatch", expectedLiteral("alpha\nbeta"))
+    );
+    expect(reports).toHaveLength(1);
+    expect(reports[0].messageId).toBe("verbatim");
+  });
+
+  it("leaves a computed-output assertion unflagged", () => {
+    const reports = collectCallReports(
+      noVerbatimAssertion,
+      matcherCall("toContain", { type: "Identifier", name: "rendered" })
+    );
+    expect(reports).toEqual([]);
+  });
+
+  it("leaves a single-line array-membership assertion unflagged", () => {
+    const reports = collectCallReports(
+      noVerbatimAssertion,
+      matcherCall("toContain", expectedLiteral("resolved"))
+    );
+    expect(reports).toEqual([]);
+  });
+
+  it("leaves a regex-literal match unflagged", () => {
+    const reports = collectCallReports(
+      noVerbatimAssertion,
+      matcherCall("toMatch", {
+        type: "Literal",
+        value: /MILESTONE ID:[^\n]*swarm mode only/,
+        regex: { pattern: "MILESTONE ID:[^\\n]*swarm mode only", flags: "" },
+        loc: { start: { line: 1, column: 0 } },
+      })
+    );
+    expect(reports).toEqual([]);
+  });
+});
+
 // The wiring is asserted against the exported default config array, not the
 // file text: a member is located by the rule id it registers, so dropping that
 // member from the array fails here even while its const stays defined.
@@ -241,18 +325,29 @@ describe("prose guard wiring in the security config", () => {
       expect(entry.files).toContain(surface);
     }
   });
+
+  it("wires the assertion-shape guard over test sources at error level", () => {
+    const entry = configEntryForRule("assertion-shape/no-verbatim-assertion");
+    expect(entry, "the exported config carries the assertion-shape rule").toBeTruthy();
+    expect(entry.rules["assertion-shape/no-verbatim-assertion"]).toBe("error");
+    expect(entry.plugins["assertion-shape"].rules["no-verbatim-assertion"]).toBe(
+      noVerbatimAssertion
+    );
+    expect(entry.files).toContain("tests/**/*.js");
+  });
 });
 
-// The word-list rule was retired: the config array that judges prose carries
-// markers and metadata only, so no lexical matching rule can reclaim the aim
-// with a replacement list. The exact wired set is asserted from the exported
-// array, so an added word-list rule entry reds here.
-describe("prose surfaces carry marker and metadata guards only", () => {
+// The word-list rule was retired: the config carries marker, metadata and
+// structural assertion-shape guards only, so no lexical matching rule can
+// reclaim the aim with a replacement list. The exact wired set is asserted
+// from the exported array, so an added word-list rule entry reds here.
+describe("config carries marker, metadata, and assertion-shape guards only", () => {
   const wired = securityConfig.filter((entry) => Array.isArray(entry.files));
 
-  it("wires exactly the marker and metadata ruleset", () => {
+  it("wires exactly the marker, metadata, and assertion-shape ruleset", () => {
     expect(wired.flatMap((entry) => Object.keys(entry.rules || {}))).toEqual([
       "meta-marker/no-meta-marker",
+      "assertion-shape/no-verbatim-assertion",
       "meta-marker/no-meta-marker-prose",
       "metadata-purity/no-metadata-comment",
     ]);
@@ -261,6 +356,7 @@ describe("prose surfaces carry marker and metadata guards only", () => {
   it("registers no rules-layer word-list rule", () => {
     expect(wired.flatMap((entry) => Object.keys(entry.plugins || {}))).toEqual([
       "meta-marker",
+      "assertion-shape",
       "meta-marker",
       "metadata-purity",
     ]);
