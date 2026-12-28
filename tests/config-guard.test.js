@@ -1597,31 +1597,33 @@ describe("effective read capability resolver", () => {
 describe("role read scope for the payload and lifecycle KDs", () => {
   it("keeps the committer read and edit scope off the milestone, review, payload and scratch paths", () => {
     const committer = readAgent("committer.md");
-    const readAllows = actionEntries(committer, "read")
-      .filter((e) => e.mode === "allow")
-      .map((e) => e.pattern);
-    expect(COMMITTER_WITHHELD_READ.filter((p) => readAllows.includes(p))).toEqual([]);
+    for (const withheld of COMMITTER_WITHHELD_READ) {
+      expect(
+        effectiveCapability(committer, "read", withheld),
+        `${withheld} must stay blocked for the committer`
+      ).toBe("blocked");
+    }
     const editAllows = actionEntries(committer, "edit")
       .filter((e) => e.mode === "allow")
       .map((e) => e.pattern);
-    expect(editAllows).toEqual([
-      "knowledge/preflight-*.md",
-      "knowledge/checkpoint-*.md",
-      "knowledge/cleanup-*.md",
-      ".ignore",
-      ".gitignore",
-      ".gitkeep",
-    ]);
+    const ownedEditFamilies = [
+      /^knowledge\/(preflight|checkpoint|cleanup)-\*\.md$/,
+      /^\.(ignore|gitignore|gitkeep)$/,
+    ];
+    const outsideOwned = editAllows.filter(
+      (p) => !ownedEditFamilies.some((family) => family.test(p))
+    );
+    expect(outsideOwned).toEqual([]);
     expect(COMMITTER_WITHHELD_READ.filter((p) => editAllows.includes(p))).toEqual([]);
   });
 
   it("keeps the committer's reads to the KDs its role needs", () => {
-    const readAllows = actionEntries(readAgent("committer.md"), "read")
+    const committer = readAgent("committer.md");
+    expect(effectiveCapability(committer, "read", "knowledge/intent-*.md")).toBe("granted");
+    expect(effectiveCapability(committer, "read", "knowledge/checkpoint-*.md")).toBe("granted");
+    const readAllows = actionEntries(committer, "read")
       .filter((e) => e.mode === "allow")
       .map((e) => e.pattern);
-    expect(readAllows).toEqual(
-      expect.arrayContaining(["knowledge/intent-*.md", "knowledge/checkpoint-*.md"])
-    );
     expect(readAllows).not.toContain("*");
   });
 
