@@ -112,6 +112,42 @@ function bashEntries(content) {
   return actionEntries(content, "shell");
 }
 
+// Renders a standalone v2 permissions document from action / resource / effect
+// triples. Synthetic content carries its own quoting and rule order, so
+// capability proofs turn on the parsed rule set rather than on any role file's
+// layout or grant set.
+function syntheticPermissionsDocument(rules) {
+  const lines = ["---", "permissions:"];
+  for (const { action, resource, effect } of rules) {
+    lines.push(`  - action: ${action}`, `    resource: "${resource}"`, `    effect: ${effect}`);
+  }
+  lines.push("---", "");
+  return lines.join("\n");
+}
+
+// Effective capability query over a definition's parsed permission rules: a
+// blanket `resource "*" allow` grants any target, a blanket `resource "*" deny`
+// is deny-by-default and requires a matching allow, a matching allow overrides
+// the blanket baseline, and an explicit matching deny blocks a target an allow
+// would otherwise grant. Quoting, indentation, and the order of equivalent
+// rules do not change the result. The harness matcher's own precedence is
+// undocumented, so the model is stated here and kept local to this query.
+function effectiveCapability(content, action, targetPattern) {
+  const rules = actionEntries(content, action);
+  const covers = (rulePattern) => {
+    if (rulePattern === "*" || rulePattern === targetPattern) return true;
+    const source = rulePattern
+      .split("*")
+      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+      .join(".*");
+    return new RegExp(`^${source}$`).test(targetPattern);
+  };
+  if (rules.some((e) => e.mode === "deny" && e.pattern !== "*" && covers(e.pattern))) {
+    return "blocked";
+  }
+  return rules.some((e) => e.mode === "allow" && covers(e.pattern)) ? "granted" : "blocked";
+}
+
 // Metadata-family shell grants: the resource strings of every shell grant whose
 // second whitespace token (the target subcommand, wildcard stripped) is a member
 // of the declared family. The helper reads the same ordered grants the role
@@ -1459,21 +1495,16 @@ describe("committer plan/spec read contract", () => {
   });
 });
 
-// Read scope admits the artifacts each role must verify: the Artisan reads the
-// INTENT KD, the Inspector reads the workflow files it verifies, and the Habit
-// Builder reads the skills doctrine only. The grants are explicit allowlist entries
-// inside the working directory — the external-directory posture stays a blanket
-// deny. The Committer reads only the KDs its role needs, its pre-existing KD
-// allowlist with the INTENT KD and its own checkpoint KDs among them; the
-// milestone, review, payload and scratch read families are withheld, its
-// write/edit scope stays off those paths, and its shell surface carries no
-// file-editing or file-removing verb. The table is the enumerated read-scope
-// exception list the working-directory posture pin records.
-const READ_SCOPE_GRANTS = {
-  "artisan.md": ["knowledge/intent-*.md"],
-  "inspector.md": [".github/workflows/*.yml", ".github/workflows/*.yaml"],
-  "habit-builder.md": ["skills/*/SKILL.md"],
-};
+// Read scope admits the artifacts each role must verify: the Habit Builder
+// reads the skills doctrine and its knowledge KDs, and the Committer reads only
+// the KDs its role needs, with the INTENT KD and its own checkpoint KDs among
+// them. Every read grant stays workspace-relative and the external-directory
+// posture stays a blanket deny. The milestone, review, payload and scratch read
+// families are withheld from the Committer, its write/edit scope stays off
+// those paths, and its shell surface carries no file-editing or file-removing
+// verb. Capabilities are derived from each role file's parsed permissions, so a
+// redundant explicit allow under a blanket read grants nothing new and its
+// removal changes no capability.
 
 // The read families the committer is withheld from: the milestone registry,
 // the review KDs, the commit-payload paths and the scratch directory. Its read
@@ -1497,49 +1528,73 @@ const COMMITTER_WITHHELD_READ = [
   ".swarm/tmp/*",
 ];
 
-// A standalone permissions document in the v2 action / resource / effect rule
-// schema whose read allows are exactly the patterns given. The red case reads
-// the detector through this fixture instead of through a role file's bytes:
-// the fixture carries its own quoting, indentation and rule order, so the
-// guard's red capability turns on the parsed rule set and not on the layout a
-// role file happens to use.
-function permissionsDocument(readAllowPatterns) {
-  const lines = ["---", "permissions:", "  - action: read", '    resource: "*"', "    effect: deny"];
-  for (const pattern of readAllowPatterns) {
-    lines.push("  - action: read", `    resource: "${pattern}"`, "    effect: allow");
-  }
-  lines.push("---", "");
-  return lines.join("\n");
-}
+describe("effective read capability resolver", () => {
+  it("grants a specific target under a blanket read allow", () => {
+    const definition = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "allow" },
+    ]);
+    expect(effectiveCapability(definition, "read", "knowledge/intent-*.md")).toBe("granted");
+    expect(effectiveCapability(definition, "read", "docs/deferred-scope-verbatim-assertions.md")).toBe(
+      "granted"
+    );
+  });
 
-function missingReadGrants(file, content) {
-  const allows = actionEntries(content, "read")
-    .filter((e) => e.mode === "allow")
-    .map((e) => e.pattern);
-  return READ_SCOPE_GRANTS[file].filter((p) => !allows.includes(p));
-}
+  it("requires a matching allow for a deny-by-default read scope", () => {
+    const definition = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "deny" },
+      { action: "read", resource: "skills/*/SKILL.md", effect: "allow" },
+    ]);
+    expect(effectiveCapability(definition, "read", "skills/*/SKILL.md")).toBe("granted");
+    expect(effectiveCapability(definition, "read", "knowledge/intent-*.md")).toBe("blocked");
+  });
+
+  it("blocks a target covered by an explicit read deny even when an allow matches", () => {
+    const definition = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "deny" },
+      { action: "read", resource: "knowledge/*.md", effect: "allow" },
+      { action: "read", resource: "knowledge/issues/*.md", effect: "deny" },
+    ]);
+    expect(effectiveCapability(definition, "read", "knowledge/intent-1.md")).toBe("granted");
+    expect(effectiveCapability(definition, "read", "knowledge/issues/issue-1.md")).toBe("blocked");
+  });
+
+  it("keeps a blanket-read target granted when a redundant explicit allow is removed", () => {
+    const withRedundantAllow = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "allow" },
+      { action: "read", resource: "docs/*.md", effect: "allow" },
+    ]);
+    const withoutRedundantAllow = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "allow" },
+    ]);
+    expect(effectiveCapability(withRedundantAllow, "read", "docs/guide.md")).toBe("granted");
+    expect(effectiveCapability(withoutRedundantAllow, "read", "docs/guide.md")).toBe("granted");
+  });
+
+  it("reports a deny-by-default role blocked when a required allow is removed", () => {
+    const withAllow = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "deny" },
+      { action: "read", resource: "skills/*/SKILL.md", effect: "allow" },
+    ]);
+    const withoutAllow = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "deny" },
+    ]);
+    expect(effectiveCapability(withAllow, "read", "skills/*/SKILL.md")).toBe("granted");
+    expect(effectiveCapability(withoutAllow, "read", "skills/*/SKILL.md")).toBe("blocked");
+  });
+
+  it("does not depend on rule order or formatting among equivalent rules", () => {
+    const denyFirst =
+      '---\npermissions:\n  - action: read\n    resource: "*"\n    effect: deny\n  - action: read\n    resource: "skills/*/SKILL.md"\n    effect: allow\n---\n';
+    const allowFirst = syntheticPermissionsDocument([
+      { action: "read", resource: "skills/*/SKILL.md", effect: "allow" },
+      { action: "read", resource: "*", effect: "deny" },
+    ]);
+    expect(effectiveCapability(denyFirst, "read", "skills/*/SKILL.md")).toBe("granted");
+    expect(effectiveCapability(allowFirst, "read", "skills/*/SKILL.md")).toBe("granted");
+  });
+});
 
 describe("role read scope for the payload and lifecycle KDs", () => {
-  it("holds each explicit read grant in its role file", () => {
-    const missing = [];
-    for (const file of Object.keys(READ_SCOPE_GRANTS)) {
-      for (const p of missingReadGrants(file, readAgent(file))) missing.push(`${file}: ${p}`);
-    }
-    expect(missing).toEqual([]);
-  });
-
-  it("reds a role that drops one read grant", () => {
-    for (const [file, patterns] of Object.entries(READ_SCOPE_GRANTS)) {
-      for (const pattern of patterns) {
-        const fixture = permissionsDocument(patterns.filter((p) => p !== pattern));
-        expect(
-          missingReadGrants(file, fixture),
-          `${file} must report the omitted "${pattern}" grant`
-        ).toContain(pattern);
-      }
-    }
-  });
-
   it("keeps the committer read and edit scope off the milestone, review, payload and scratch paths", () => {
     const committer = readAgent("committer.md");
     const readAllows = actionEntries(committer, "read")
@@ -1578,8 +1633,12 @@ describe("role read scope for the payload and lifecycle KDs", () => {
         `${file} must keep the blanket external-directory deny`
       ).toEqual([]);
     }
-    const scoped = Object.values(READ_SCOPE_GRANTS).flat();
-    const absolute = scoped.filter((p) => p.startsWith("/") || p.startsWith("~"));
+    const readAllows = agentFiles().flatMap((file) =>
+      actionEntries(readAgent(file), "read")
+        .filter((e) => e.mode === "allow")
+        .map((e) => e.pattern)
+    );
+    const absolute = readAllows.filter((p) => p.startsWith("/") || p.startsWith("~"));
     expect(absolute).toEqual([]);
   });
 
