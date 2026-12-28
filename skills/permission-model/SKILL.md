@@ -46,6 +46,8 @@ Two mechanisms decide what an agent may do. They differ in what they govern and 
 
 Role grants answer a role question; lifecycle lists answer a phase question. The two are read at different moments for different purposes: a grant that holds in every phase is the grant layer's business, and a tool that opens in the review phase and closes after it is the lifecycle layer's business. Each is by design, and neither is derived from the other — a phase list says what the current lifecycle needs, and a role's whitelist says what the role is.
 
+Role grants have one source: the entitlement block in a role definition's frontmatter is the sole source of permission truth. Tests and code read that block and derive the capability they check from it; no test or code restates a role's grants in a second table or list. The shell-denial attribution module (`attribution.js`) is the code-side precedent: it reads the role definition for the variants it suggests and guesses nothing when the file is unreadable.
+
 ## Compound Shell Commands
 
 A shell call that joins several commands (`&&`, `||`, `;`, `|`) is read segment by segment against the same whitelist a single command is read against:
