@@ -1627,9 +1627,13 @@ describe("role read scope for the payload and lifecycle KDs", () => {
     expect(readAllows).not.toContain("*");
   });
 
-  it("keeps every read-scope exception workspace-relative with no external_directory allow", () => {
+  it("keeps every parsed read allow workspace-relative with a blanket external_directory deny", () => {
     for (const file of agentFiles()) {
       const external = actionEntries(readAgent(file), "external_directory");
+      expect(
+        external.some((e) => e.pattern === "*" && e.mode === "deny"),
+        `${file} must keep the blanket external-directory deny`
+      ).toBe(true);
       expect(
         external.filter((e) => e.mode === "allow"),
         `${file} must keep the blanket external-directory deny`
@@ -1644,12 +1648,30 @@ describe("role read scope for the payload and lifecycle KDs", () => {
     expect(absolute).toEqual([]);
   });
 
-  it("keeps the habit builder reads on the allowlist with no wildcard grant", () => {
-    const allows = actionEntries(readAgent("habit-builder.md"), "read")
+  it("keeps the habit builder required reads with no wildcard grant", () => {
+    const habitBuilder = readAgent("habit-builder.md");
+    expect(effectiveCapability(habitBuilder, "read", "knowledge/*.md")).toBe("granted");
+    expect(effectiveCapability(habitBuilder, "read", "skills/*/SKILL.md")).toBe("granted");
+    const allows = actionEntries(habitBuilder, "read")
       .filter((e) => e.mode === "allow")
       .map((e) => e.pattern);
-    expect(allows).toEqual(expect.arrayContaining(["knowledge/*.md", "skills/*/SKILL.md"]));
     expect(allows).not.toContain("*");
+  });
+
+  it("keeps the blanket-read roles able to read any workspace target", () => {
+    for (const file of agentFiles()) {
+      const content = readAgent(file);
+      const blanketAllow = actionEntries(content, "read").some(
+        (e) => e.pattern === "*" && e.mode === "allow"
+      );
+      if (!blanketAllow) continue;
+      expect(effectiveCapability(content, "read", "*")).toBe("granted");
+      expect(effectiveCapability(content, "read", "docs/guide.md")).toBe("granted");
+    }
+    expect(effectiveCapability(readAgent("inspector.md"), "read", "*")).toBe("granted");
+    expect(effectiveCapability(readAgent("artisan.md"), "read", "knowledge/intent-*.md")).toBe(
+      "granted"
+    );
   });
 
   it("keeps the loop in the permission-model skill with no second loop skill", () => {
