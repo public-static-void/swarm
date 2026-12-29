@@ -226,16 +226,31 @@ const FORBIDDEN_BARE = [
 ];
 const VITEST_AGENTS = ["inspector.md", "artisan.md", "analyzer.md"];
 const GIT_AGENTS = ["inspector.md", "explorer.md", "analyzer.md"];
-const GIT_COMMANDS = ["git branch*", "git merge-base*", "git check-ignore*", "git log --oneline*"];
-const READONLY_BASELINE_AGENTS = ["explorer.md", "inspector.md", "pathfinder.md", "artisan.md"];
-const READONLY_BASELINE_COMMANDS = ["cat*", "head*", "tail*", "wc*", "git show*", "git status -sb*"];
-const TEXT_INSPECTION_AGENTS = ["scribe.md", "habit-builder.md", "spec-weaver.md"];
-const TEXT_INSPECTION_COMMANDS = ["cat*", "head*", "tail*", "wc*"];
-const ANALYZER_READ_BASELINE_COMMANDS = [
-  "ls*", "find*", "cat*", "head*", "tail*", "wc*", "sort*", "uniq*",
-  "diff*", "tree*", "which*", "type*", "stat*", "du*", "df*",
+// Required shell capabilities are concrete command targets resolved against
+// each role's parsed rules: a blanket or matching grant covers the target, so
+// a wider grant satisfies the requirement and a narrower one does not.
+const GIT_INSPECTION_CAPABILITIES = [
+  "git branch --show-current",
+  "git merge-base main HEAD",
+  "git check-ignore README.md",
+  "git log --oneline -5",
 ];
-const COMMITTER_LIST_COMMANDS = ["ls*", "git ls-files*"];
+const READONLY_BASELINE_AGENTS = ["explorer.md", "inspector.md", "pathfinder.md", "artisan.md"];
+const READONLY_BASELINE_CAPABILITIES = [
+  "cat README.md", "head README.md", "tail README.md", "wc -l README.md",
+  "git show HEAD", "git status -sb",
+];
+const TEXT_INSPECTION_AGENTS = ["scribe.md", "habit-builder.md", "spec-weaver.md"];
+const TEXT_INSPECTION_CAPABILITIES = [
+  "cat notes.md", "head notes.md", "tail notes.md", "wc -l notes.md",
+];
+const ANALYZER_READ_BASELINE_CAPABILITIES = [
+  "ls -la", "find . -name '*.md'", "cat README.md", "head README.md",
+  "tail README.md", "wc -l README.md", "sort README.md", "uniq README.md",
+  "diff a b", "tree", "which node", "type node", "stat README.md",
+  "du -sh .", "df -h",
+];
+const COMMITTER_LIST_CAPABILITIES = ["ls -la", "git ls-files"];
 // The corrected permission-wall matrix: the audit roles' tracked-file inventory
 // verb plus the analysis role's node probe family. One coherent decision, so
 // the membership is pinned as a unit — a row that drifts out of a role file or
@@ -246,56 +261,88 @@ const PERMISSION_WALL_MATRIX = {
   "inspector.md": ["git ls-files*"],
   "artisan.md": ["git ls-files*"],
 };
-const SCAN_AGENTS = ["inspector.md", "analyzer.md", "artisan.md"];
-const SCAN_COMMANDS = ["npm audit*", "npm run audit*", "pip audit*"];
-// Per-command owners: the python scan probe is a scanner-role grant (the
-// builder holds it for dependency work, the verifier for scan parity) while
-// the investigator role stays denied by design.
-const SCAN_COMMAND_AGENTS = {
-  "npm audit*": SCAN_AGENTS,
-  "npm run audit*": SCAN_AGENTS,
-  "pip audit*": ["inspector.md", "artisan.md"],
-};
+const SCAN_AGENTS = ["analyzer.md", "artisan.md", "inspector.md"];
+// Per-capability owners: the python scan probe is a scanner-role capability
+// (the builder holds it for dependency work, the verifier for scan parity)
+// while the investigator role stays denied by design.
+const SCAN_CAPABILITIES = [
+  { target: "npm audit", holders: SCAN_AGENTS },
+  { target: "npm run audit", holders: SCAN_AGENTS },
+  { target: "pip audit", holders: ["artisan.md", "inspector.md"] },
+];
 const INSTALL_AGENTS = ["artisan.md"];
-const INSTALL_COMMANDS = ["npm install --save-dev*", "npm install*", "npm update*"];
+const INSTALL_CAPABILITIES = [
+  "npm install left-pad",
+  "npm install --save-dev left-pad",
+  "npm update left-pad",
+];
 const RUST_BUILD_AGENTS = ["artisan.md"];
+const RUST_BUILD_CAPABILITY = "cargo build --release";
+const RUST_FMT_CHECK_CAPABILITY = "cargo fmt --all --check";
 // Intentionally empty: no cargo run invocation is project-agnostic, so any
 // cargo run allow in any agent file is an offender by design.
 const SANCTIONED_CARGO_RUN_COMMANDS = [];
-const ARTISAN_HEADLESS_COMMANDS = [
-  "git rm*", "npm install --save-dev*", "npm install*", "npm update*", "npm ci*", "bun install*",
-  "poetry install*", "poetry run*", "cargo build*", "composer install*",
-  "make test*", "make build*", "go get*", "go install*",
-  "uv run*", "uv sync*", "pip install*",
-  "poetry add*", "poetry update*", "poetry lock*",
-  "uv add*", "uv lock*",
-  "yarn install --frozen-lockfile*", "pnpm install --frozen-lockfile*",
-  "docker compose exec*", "docker compose run --rm*",
-  "podman compose exec*", "podman compose run --rm*",
-  "compose exec*", "compose run --rm*",
+// Concrete headless install, exec, and scratch-removal capabilities the builder
+// must resolve, one representative target per supported toolchain family. The
+// grant patterns themselves live only in the role definition.
+const ARTISAN_HEADLESS_CAPABILITIES = [
+  "git rm .swarm/tmp/proof.txt",
+  "npm install left-pad",
+  "npm install --save-dev left-pad",
+  "npm update left-pad",
+  "npm ci",
+  "bun install",
+  "yarn install --frozen-lockfile",
+  "pnpm install --frozen-lockfile",
+  "poetry install",
+  "poetry run pytest",
+  "poetry add requests",
+  "poetry update requests",
+  "poetry lock",
+  "uv run pytest",
+  "uv sync",
+  "uv add requests",
+  "uv lock",
+  "pip install requests",
+  "cargo build",
+  "cmake --build build",
+  "composer install",
+  "make test",
+  "make build",
+  "go get example.com/mod",
+  "go install example.com/mod@latest",
+  "docker compose exec web sh",
+  "docker compose run --rm web sh",
+  "podman compose exec web sh",
+  "podman compose run --rm web sh",
+  "compose exec web sh",
+  "compose run --rm web sh",
+  "docker exec web sh",
+  "podman exec web sh",
+  "apptainer exec image.sif true",
+  "gradle build",
 ];
-const ARTISAN_READONLY_GATE_COMMANDS = ["cargo fmt*"];
-// Read-only diagnostic family the implementation role holds for headless
-// triage: shell builtins-free inspection verbs shared with the analysis
-// role's baseline, each a single-verb glob with no interpreter scope.
-const ARTISAN_DIAGNOSTIC_COMMANDS = [
-  "pwd*", "whoami*", "date*", "printenv*", "find*", "sort*", "uniq*",
-  "diff*", "tree*", "which*", "type*", "stat*", "du*", "df*",
+const ARTISAN_READONLY_GATE_CAPABILITIES = ["cargo fmt --check"];
+// Read-only diagnostic capabilities the implementation role must resolve for
+// headless triage: shell builtins-free inspection verbs shared with the
+// analysis role's baseline, each resolved against the role's scoped grants.
+const ARTISAN_DIAGNOSTIC_CAPABILITIES = [
+  "pwd", "whoami", "date", "printenv PATH", "find .", "sort README.md",
+  "uniq README.md", "diff a b", "tree", "which node", "type node",
+  "stat README.md", "du -sh .", "df -h",
 ];
-// Toolchain version probes for the implementation role: verb-first entries
-// with a scoped target (tool plus version flag), never a bare interpreter.
-const ARTISAN_VERSION_PROBE_COMMANDS = [
-  "npm --version*", "node --help*", "node --version*", "npx --version*",
-  "python3 --version*", "go version*", "gh --version*",
-  "yarn --version*", "pnpm --version*", "bun --version*",
+// Toolchain version-probe capabilities for the implementation role: a verb
+// with a version or help flag, never a bare interpreter invocation.
+const ARTISAN_VERSION_PROBE_CAPABILITIES = [
+  "npm --version", "node --help", "node --version", "npx --version",
+  "python3 --version", "go version", "gh --version",
+  "yarn --version", "pnpm --version", "bun --version",
 ];
-const ANALYZER_BUILDER_INSTALLER_COMMANDS = [
-  "cargo build*", "pip install*", "poetry install*", "make build*",
-  "composer install*", "cmake --build*", "gradle build*", "uv sync*",
+const ANALYZER_BUILDER_INSTALLER_CAPABILITIES = [
+  "cargo build", "pip install requests", "poetry install", "make build",
+  "composer install", "cmake --build build", "gradle build", "uv sync",
 ];
-const RUST_BUILD_COMMANDS = ["cargo build*"];
 const RUST_FMT_CHECK_AGENTS = ["inspector.md", "analyzer.md"];
-const RUST_FMT_CHECK_COMMANDS = ["cargo fmt --all --check*"];
 const COMMITTER_PLAN_SPEC_READ = ["knowledge/plan-*.md", "knowledge/spec-*.md"];
 // Verb families the overseer shell scope admits. A new family reddens by
 // design (shell growth deserves review); a narrower grant inside a listed
@@ -317,14 +364,23 @@ const PROBE_SUBCOMMANDS = [
   "info", "search", "inspect", "ls", "describe", "verify", "toolchain", "env", "config",
 ];
 
-// Per-role runner sanctions, read from the standing grant data: the scan
-// probes their owning role list, the implementation role's headless
-// toolchain, and the deliberately empty cargo-run allow set. Sanction lives
-// in data the suite already maintains, never in prose.
+// Per-role runner sanctions: the implementation role's headless toolchain
+// managers may run or exec inside their own toolchain scope, and the
+// deliberately empty cargo-run allow set sanctions nothing. Sanction is a
+// family rule over the parsed grant, never a copy of the role's command list.
+const HEADLESS_TOOLCHAIN_RUNNER_MANAGERS = [
+  "apptainer", "compose", "docker", "podman", "poetry", "uv",
+];
+
 function sanctionedRunnerGrant(agentFile, pattern) {
   if (SANCTIONED_CARGO_RUN_COMMANDS.includes(pattern)) return true;
-  if (SCAN_COMMAND_AGENTS[pattern]?.includes(agentFile)) return true;
-  return agentFile === "artisan.md" && ARTISAN_HEADLESS_COMMANDS.includes(pattern);
+  const tokens = pattern.replace(/\*+$/, "").split(/\s+/).filter(Boolean);
+  return (
+    agentFile === "artisan.md" &&
+    tokens.length === 2 &&
+    HEADLESS_TOOLCHAIN_RUNNER_MANAGERS.includes(tokens[0]) &&
+    RUNNER_SHAPED_VERBS.includes(tokens[1])
+  );
 }
 
 // Classifies one shell grant of one agent file per the permission-entry
@@ -375,74 +431,66 @@ function overseerScopeFindings(content) {
   return overseerScopeFindingsFor(permissionRules(content));
 }
 const CURATED_ALLOWLIST_AGENTS = ["artisan.md", "inspector.md"];
-// Curated test/build verbs with scoped targets: each entry carries a
-// verb-first shape (tool verb, test subcommand, scoped target family) so
-// project-declared gates run directly through the role capability.
-const CURATED_TEST_BUILD_COMMANDS = [
-  "npm test*",
-  "npm run test*",
-  "npx vitest*",
-  "cargo test*",
-  "pytest tests*",
-  "go test*",
+// Curated test/build capabilities: each target carries a verb-first shape
+// (tool verb, test subcommand, scoped target) so project-declared gates run
+// directly through the role capability the definition grants.
+const CURATED_TEST_BUILD_CAPABILITIES = [
+  "npm test",
+  "npm run test",
+  "npx vitest run",
+  "cargo test",
+  "pytest tests/unit",
+  "go test ./...",
 ];
-// Python read-only probes: verb-first inspection entries shared by the
-// gate-running roles. Ownership varies per entry (only the builder holds
-// pip-compile), so each entry maps to its owning roles.
-const PYTHON_READ_PROBE_COMMANDS = [
-  "poetry check*", "poetry show*", "poetry --version*",
-  "pip check*", "pip list*", "pip show*", "pip freeze*", "pip --version*",
-  "uv pip list*", "uv --version*",
-  "python --version*", "pip-compile --version*",
+// Python read-only probe capabilities shared by the gate-running roles.
+// Ownership varies per capability (only the builder holds pip-compile), so
+// each target names its owning roles and resolves through the definition.
+const PYTHON_READ_PROBE_CAPABILITIES = [
+  { target: "poetry check", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "poetry show --tree", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "poetry --version", holders: ["analyzer.md", "artisan.md"] },
+  { target: "pip check", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "pip list", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "pip show requests", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "pip freeze", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "pip --version", holders: ["analyzer.md", "artisan.md"] },
+  { target: "uv pip list", holders: ["analyzer.md", "artisan.md"] },
+  { target: "uv --version", holders: ["analyzer.md", "artisan.md"] },
+  { target: "python --version", holders: ["analyzer.md", "artisan.md"] },
+  { target: "pip-compile --version", holders: ["artisan.md"] },
 ];
-const PYTHON_READ_PROBE_AGENTS = {
-  "poetry check*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "poetry show*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "poetry --version*": ["artisan.md", "analyzer.md"],
-  "pip check*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "pip list*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "pip show*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "pip freeze*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "pip --version*": ["artisan.md", "analyzer.md"],
-  "uv pip list*": ["artisan.md", "analyzer.md"],
-  "uv --version*": ["artisan.md", "analyzer.md"],
-  "python --version*": ["artisan.md", "analyzer.md"],
-  "pip-compile --version*": ["artisan.md"],
-};
 // Python mutators stay builder-only: the investigator and verifier roles
-// must not gain dependency-write entries.
-const PYTHON_MUTATOR_COMMANDS = [
-  "poetry add*", "poetry update*", "poetry lock*",
-  "pip install*", "uv add*", "uv sync*", "uv lock*",
+// must not gain dependency-write capabilities.
+const PYTHON_MUTATOR_CAPABILITIES = [
+  "poetry add requests", "poetry update requests", "poetry lock",
+  "pip install requests", "uv add requests", "uv sync", "uv lock",
 ];
-// Read-only make gates: lint/check/vet/audit for all three gate-running
-// roles; the format gate mutates sources so only the builder holds it.
-const MAKE_GATE_COMMANDS = [
-  "make fmt*", "make lint*", "make check*", "make vet*", "make audit*",
+// Read-only make gate capabilities: lint/check/vet/audit for all three
+// gate-running roles; the format gate mutates sources so only the builder
+// holds that capability.
+const MAKE_GATE_CAPABILITIES = [
+  { target: "make fmt", holders: ["artisan.md"] },
+  { target: "make lint", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "make check", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "make vet", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "make audit", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
 ];
-const MAKE_GATE_AGENTS = {
-  "make fmt*": ["artisan.md"],
-  "make lint*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "make check*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "make vet*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "make audit*": ["artisan.md", "analyzer.md", "inspector.md"],
-};
-// Read-only gh inspection entries for the gate-running roles; roles without
-// a verification mandate hold none of them.
-const GH_READ_COMMANDS = [
-  "gh issue view*", "gh pr view*", "gh search*",
-  "gh release view*", "gh repo view*",
+// Read-only gh inspection capabilities for the gate-running roles; roles
+// without a verification mandate hold none of them.
+const GH_READ_CAPABILITIES = [
+  "gh issue view 1", "gh pr view 1", "gh search prs read",
+  "gh release view v1", "gh repo view owner/repo",
 ];
-const GH_READ_AGENTS = ["artisan.md", "analyzer.md", "inspector.md"];
-const GH_READ_EXCLUDED_AGENTS = ["overseer.md", "explorer.md", "committer.md"];
+const GH_READ_AGENTS = ["analyzer.md", "artisan.md", "inspector.md"];
+const GH_READ_EXCLUDED_AGENTS = ["committer.md", "explorer.md", "overseer.md"];
 // Read-only posture for the narrow inspection roles: none of them holds an
 // echo shell grant (echo with redirect is a file-write primitive). The
 // absence assertion below fails on any echo-verb allow in those files.
 const READONLY_NO_ECHO_AGENTS = ["explorer.md", "scribe.md", "pathfinder.md"];
-const EXPLORER_GIT_DIAG_COMMANDS = ["git diff*", "git log*"];
-// Analyzer parity additions: the test-runner entry and toolchain probes the
-// other gate-running roles already hold, without any installer scope.
-const ANALYZER_PARITY_COMMANDS = ["npm run test*", "cargo --version*", "cargo fmt --check*"];
+const EXPLORER_GIT_DIAG_CAPABILITIES = ["git diff HEAD", "git log -5"];
+// Analyzer parity additions: the test-runner capability and toolchain probes
+// the other gate-running roles already hold, without any installer scope.
+const ANALYZER_PARITY_CAPABILITIES = ["npm run test", "cargo --version", "cargo fmt --check"];
 // Read-only workspace-introspection class (swarm/60): verb-first, exact-prefix
 // shell entries whose target subcommand reports workspace structure/metadata
 // with no build, run, or mutation side effect. The pinned list below carries the
@@ -655,9 +703,18 @@ describe("SPEC template and protocol section conformance", () => {
 
 describe("agent permission allowlists", () => {
   const files = agentFiles();
+  const contentByFile = new Map(files.map((f) => [f, readAgent(f)]));
   const entriesByFile = new Map(
-    files.map((f) => [f, bashEntries(readAgent(f))])
+    files.map((f) => [f, bashEntries(contentByFile.get(f))])
   );
+
+  // Effective shell capability for one role: resolves a concrete target
+  // against the role's parsed rules, so the definition stays the sole source
+  // of the granted command patterns.
+  const capability = (roleFile, target) =>
+    effectiveCapability(contentByFile.get(roleFile), "shell", target);
+  const capabilityGaps = (roleFile, targets) =>
+    targets.filter((target) => capability(roleFile, target) !== "granted");
 
   it("rejects bare runtime and build-tool wildcards", () => {
     const offenders = [];
@@ -708,20 +765,15 @@ describe("agent permission allowlists", () => {
   });
 
   it("keeps scoped vitest entries for the test-running agents", () => {
-    const missing = VITEST_AGENTS.filter(
-      (f) => !entriesByFile.get(f).some((e) => e.pattern.startsWith("npx vitest"))
-    );
+    const missing = VITEST_AGENTS.filter((f) => capability(f, "npx vitest run") !== "granted");
     expect(missing).toEqual([]);
   });
 
   it("keeps safe git inspection commands for the inspection agents", () => {
     const missing = [];
     for (const f of GIT_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of GIT_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of capabilityGaps(f, GIT_INSPECTION_CAPABILITIES)) {
+        missing.push(`${f}: ${cmd}`);
       }
     }
     expect(missing).toEqual([]);
@@ -730,11 +782,8 @@ describe("agent permission allowlists", () => {
   it("keeps the read-only inspection baseline for the inspection roles", () => {
     const missing = [];
     for (const f of READONLY_BASELINE_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of READONLY_BASELINE_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of capabilityGaps(f, READONLY_BASELINE_CAPABILITIES)) {
+        missing.push(`${f}: ${cmd}`);
       }
     }
     expect(missing).toEqual([]);
@@ -743,52 +792,37 @@ describe("agent permission allowlists", () => {
   it("keeps the text-inspection baseline for the doc-processing roles", () => {
     const missing = [];
     for (const f of TEXT_INSPECTION_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of TEXT_INSPECTION_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of capabilityGaps(f, TEXT_INSPECTION_CAPABILITIES)) {
+        missing.push(`${f}: ${cmd}`);
       }
     }
     expect(missing).toEqual([]);
   });
 
   it("keeps the read-only inspection baseline for the analyzer role", () => {
-    const patterns = entriesByFile.get("analyzer.md").map((e) => e.pattern);
-    const missing = ANALYZER_READ_BASELINE_COMMANDS.filter((cmd) => !patterns.includes(cmd));
-    expect(missing).toEqual([]);
+    expect(capabilityGaps("analyzer.md", ANALYZER_READ_BASELINE_CAPABILITIES)).toEqual([]);
   });
 
   it("keeps directory listing and file inventory for the committer", () => {
-    const patterns = entriesByFile.get("committer.md").map((e) => e.pattern);
-    const missing = COMMITTER_LIST_COMMANDS.filter((cmd) => !patterns.includes(cmd));
-    expect(missing).toEqual([]);
+    expect(capabilityGaps("committer.md", COMMITTER_LIST_CAPABILITIES)).toEqual([]);
   });
 
   it("keeps verb-pinned dependency-scan commands for the scanning agents", () => {
     const missing = [];
-    for (const cmd of SCAN_COMMANDS) {
-      for (const f of SCAN_COMMAND_AGENTS[cmd]) {
-        const patterns = entriesByFile.get(f).map((e) => e.pattern);
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+    for (const { target, holders } of SCAN_CAPABILITIES) {
+      for (const f of holders) {
+        if (capability(f, target) !== "granted") missing.push(`${f}: ${target}`);
       }
     }
     expect(missing).toEqual([]);
-    expect(
-      entriesByFile.get("analyzer.md").map((e) => e.pattern)
-    ).not.toContain("pip audit*");
+    expect(capability("analyzer.md", "pip audit")).toBe("blocked");
   });
 
   it("keeps the scoped npm install enabler for Artisan", () => {
     const missing = [];
     for (const f of INSTALL_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of INSTALL_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of capabilityGaps(f, INSTALL_CAPABILITIES)) {
+        missing.push(`${f}: ${cmd}`);
       }
     }
     expect(missing).toEqual([]);
@@ -797,25 +831,17 @@ describe("agent permission allowlists", () => {
   it("keeps scoped cargo build and format-check entries for the Rust workspace agents", () => {
     const missing = [];
     for (const f of RUST_BUILD_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of RUST_BUILD_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      if (capability(f, RUST_BUILD_CAPABILITY) !== "granted") {
+        missing.push(`${f}: ${RUST_BUILD_CAPABILITY}`);
       }
     }
     for (const f of RUST_FMT_CHECK_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of RUST_FMT_CHECK_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      if (capability(f, RUST_FMT_CHECK_CAPABILITY) !== "granted") {
+        missing.push(`${f}: ${RUST_FMT_CHECK_CAPABILITY}`);
       }
     }
-    // Artisan's broad "cargo fmt*" entry covers the check gate by prefix match.
-    const artisanPatterns = entriesByFile.get("artisan.md").map((e) => e.pattern);
-    if (!artisanPatterns.some((p) => p.startsWith("cargo fmt"))) {
-      missing.push("artisan.md: cargo fmt* prefix");
+    if (capability("artisan.md", RUST_FMT_CHECK_CAPABILITY) !== "granted") {
+      missing.push(`artisan.md: ${RUST_FMT_CHECK_CAPABILITY}`);
     }
     expect(missing).toEqual([]);
   });
@@ -833,63 +859,52 @@ describe("agent permission allowlists", () => {
   });
 
   it("holds the sanctioned read-only gate commands for Artisan", () => {
-    const artisan = new Map(entriesByFile.get("artisan.md").map((e) => [e.pattern, e.mode]));
-    const missing = ARTISAN_READONLY_GATE_COMMANDS.filter((cmd) => artisan.get(cmd) !== "allow");
-    expect(missing).toEqual([]);
+    expect(capabilityGaps("artisan.md", ARTISAN_READONLY_GATE_CAPABILITIES)).toEqual([]);
   });
 
   it("allows install and exec-class commands headless for Artisan", () => {
-    const artisan = new Map(entriesByFile.get("artisan.md").map((e) => [e.pattern, e.mode]));
-    const violations = ARTISAN_HEADLESS_COMMANDS.filter((cmd) => artisan.get(cmd) !== "allow");
-    expect(violations).toEqual([]);
+    expect(capabilityGaps("artisan.md", ARTISAN_HEADLESS_CAPABILITIES)).toEqual([]);
   });
 
   it("holds the dependency-mutation path approval-free for Artisan", () => {
-    const artisan = new Map(entriesByFile.get("artisan.md").map((e) => [e.pattern, e.mode]));
-    for (const cmd of ["npm install*", "npm update*", "npm ci*"]) {
-      expect(artisan.get(cmd)).toBe("allow");
+    for (const cmd of ["npm install left-pad", "npm update left-pad", "npm ci"]) {
+      expect(capability("artisan.md", cmd)).toBe("granted");
     }
   });
 
   it("carries the read-only diagnostic family for the implementation role", () => {
-    const artisan = new Map(entriesByFile.get("artisan.md").map((e) => [e.pattern, e.mode]));
-    const missing = ARTISAN_DIAGNOSTIC_COMMANDS.filter((cmd) => artisan.get(cmd) !== "allow");
-    expect(missing).toEqual([]);
+    expect(capabilityGaps("artisan.md", ARTISAN_DIAGNOSTIC_CAPABILITIES)).toEqual([]);
   });
 
   it("carries the toolchain version probes for the implementation role", () => {
-    const artisan = new Map(entriesByFile.get("artisan.md").map((e) => [e.pattern, e.mode]));
-    const missing = ARTISAN_VERSION_PROBE_COMMANDS.filter((cmd) => artisan.get(cmd) !== "allow");
-    expect(missing).toEqual([]);
+    expect(capabilityGaps("artisan.md", ARTISAN_VERSION_PROBE_CAPABILITIES)).toEqual([]);
   });
 
   it("keeps the new diagnostic and probe grants scoped with no bare-interpreter allow", () => {
     const allows = entriesByFile.get("artisan.md").filter((e) => e.mode === "allow").map((e) => e.pattern);
     const bareInterpreters = [
-      "npm*", "node*", "npx*", "yarn*", "pnpm*", "bun*",
-      "python3*", "go*", "gh*",
+      "npm", "node", "npx", "yarn", "pnpm", "bun",
+      "python3", "go", "gh",
     ];
-    const offenders = allows.filter((p) => bareInterpreters.includes(p));
+    const offenders = allows.filter((p) => bareInterpreters.includes(p.replace(/\*+$/, "")));
     expect(offenders).toEqual([]);
-    for (const cmd of [...ARTISAN_DIAGNOSTIC_COMMANDS, ...ARTISAN_VERSION_PROBE_COMMANDS]) {
-      expect(cmd.endsWith("*")).toBe(true);
+    for (const verb of bareInterpreters) {
+      expect(capability("artisan.md", verb)).toBe("blocked");
     }
   });
 
   it("keeps builder and installer grants out of the read-only analyzer role", () => {
-    const patterns = new Map(entriesByFile.get("analyzer.md").map((e) => [e.pattern, e.mode]));
-    const granted = ANALYZER_BUILDER_INSTALLER_COMMANDS.filter((cmd) => patterns.get(cmd) === "allow");
+    const granted = ANALYZER_BUILDER_INSTALLER_CAPABILITIES.filter(
+      (target) => capability("analyzer.md", target) !== "blocked"
+    );
     expect(granted).toEqual([]);
   });
 
   it("carries the curated test and build verbs with scoped targets for the gate-running roles", () => {
     const missing = [];
     for (const f of CURATED_ALLOWLIST_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of CURATED_TEST_BUILD_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of capabilityGaps(f, CURATED_TEST_BUILD_CAPABILITIES)) {
+        missing.push(`${f}: ${cmd}`);
       }
     }
     expect(missing).toEqual([]);
@@ -897,51 +912,36 @@ describe("agent permission allowlists", () => {
 
   it("shapes every curated entry verb-first with a scoped target", () => {
     const verbs = ["npm", "npx", "cargo", "pytest", "go"];
-    const misshapen = [];
+    const misshapen = CURATED_TEST_BUILD_CAPABILITIES.filter((cmd) => {
+      const [verb, ...rest] = cmd.split(" ");
+      return !verbs.includes(verb) || rest.length === 0;
+    });
+    expect(misshapen).toEqual([]);
     for (const f of CURATED_ALLOWLIST_AGENTS) {
-      for (const { pattern } of entriesByFile.get(f)) {
-        if (!CURATED_TEST_BUILD_COMMANDS.includes(pattern)) continue;
-        const [verb, ...rest] = pattern.split(" ");
-        if (!verbs.includes(verb) || rest.length === 0 || !rest.join(" ").endsWith("*")) {
-          misshapen.push(`${f}: ${pattern}`);
-        }
+      for (const verb of verbs) {
+        expect(capability(f, verb)).toBe("blocked");
       }
     }
-    expect(misshapen).toEqual([]);
   });
 
   it("keeps bare tool invocations out of the curated entries", () => {
-    const offenders = [];
-    for (const f of CURATED_ALLOWLIST_AGENTS) {
-      for (const { pattern } of entriesByFile.get(f)) {
-        if (!CURATED_TEST_BUILD_COMMANDS.includes(pattern)) continue;
-        if (FORBIDDEN_BARE.includes(pattern.replace(/\*+$/, ""))) {
-          offenders.push(`${f}: ${pattern}`);
-        }
-      }
-    }
-    expect(offenders).toEqual([]);
-    expect(CURATED_TEST_BUILD_COMMANDS).not.toContain("pytest*");
+    const bare = CURATED_TEST_BUILD_CAPABILITIES.filter((cmd) => FORBIDDEN_BARE.includes(cmd));
+    expect(bare).toEqual([]);
+    expect(CURATED_TEST_BUILD_CAPABILITIES).not.toContain("pytest");
   });
 
   it("pins the python read probes per owning role and keeps mutators builder-only", () => {
     const missing = [];
-    for (const cmd of PYTHON_READ_PROBE_COMMANDS) {
-      for (const f of PYTHON_READ_PROBE_AGENTS[cmd]) {
-        const patterns = entriesByFile.get(f).map((e) => e.pattern);
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+    for (const { target, holders } of PYTHON_READ_PROBE_CAPABILITIES) {
+      for (const f of holders) {
+        if (capability(f, target) !== "granted") missing.push(`${f}: ${target}`);
       }
     }
     expect(missing).toEqual([]);
     const offenders = [];
     for (const f of ["analyzer.md", "inspector.md"]) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of PYTHON_MUTATOR_COMMANDS) {
-        if (patterns.includes(cmd)) {
-          offenders.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of PYTHON_MUTATOR_CAPABILITIES) {
+        if (capability(f, cmd) === "granted") offenders.push(`${f}: ${cmd}`);
       }
     }
     expect(offenders).toEqual([]);
@@ -949,21 +949,15 @@ describe("agent permission allowlists", () => {
 
   it("pins the read-only make gates per owning role and keeps the format gate builder-only", () => {
     const missing = [];
-    for (const cmd of MAKE_GATE_COMMANDS) {
-      for (const f of MAKE_GATE_AGENTS[cmd]) {
-        const patterns = entriesByFile.get(f).map((e) => e.pattern);
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+    for (const { target, holders } of MAKE_GATE_CAPABILITIES) {
+      for (const f of holders) {
+        if (capability(f, target) !== "granted") missing.push(`${f}: ${target}`);
       }
     }
     expect(missing).toEqual([]);
     const offenders = [];
     for (const f of ["analyzer.md", "inspector.md"]) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      if (patterns.includes("make fmt*")) {
-        offenders.push(`${f}: make fmt*`);
-      }
+      if (capability(f, "make fmt") === "granted") offenders.push(`${f}: make fmt`);
     }
     expect(offenders).toEqual([]);
   });
@@ -971,30 +965,22 @@ describe("agent permission allowlists", () => {
   it("pins the read-only gh inspection entries for the gate-running roles only", () => {
     const missing = [];
     for (const f of GH_READ_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of GH_READ_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of capabilityGaps(f, GH_READ_CAPABILITIES)) {
+        missing.push(`${f}: ${cmd}`);
       }
     }
     expect(missing).toEqual([]);
     const offenders = [];
     for (const f of GH_READ_EXCLUDED_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of GH_READ_COMMANDS) {
-        if (patterns.includes(cmd)) {
-          offenders.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of GH_READ_CAPABILITIES) {
+        if (capability(f, cmd) === "granted") offenders.push(`${f}: ${cmd}`);
       }
     }
     expect(offenders).toEqual([]);
   });
 
   it("carries the test-runner parity entries for the analysis role", () => {
-    const patterns = entriesByFile.get("analyzer.md").map((e) => e.pattern);
-    const missing = ANALYZER_PARITY_COMMANDS.filter((cmd) => !patterns.includes(cmd));
-    expect(missing).toEqual([]);
+    expect(capabilityGaps("analyzer.md", ANALYZER_PARITY_CAPABILITIES)).toEqual([]);
   });
 
   it("holds no echo shell grant in the narrow inspection roles", () => {
@@ -1012,29 +998,22 @@ describe("agent permission allowlists", () => {
   });
 
   it("scopes the git diff and log diagnostics to the explorer role", () => {
-    const explorer = new Map(entriesByFile.get("explorer.md").map((e) => [e.pattern, e.mode]));
-    const missing = EXPLORER_GIT_DIAG_COMMANDS.filter((cmd) => explorer.get(cmd) !== "allow");
-    expect(missing).toEqual([]);
+    expect(capabilityGaps("explorer.md", EXPLORER_GIT_DIAG_CAPABILITIES)).toEqual([]);
     const offenders = [];
     for (const f of ["scribe.md", "pathfinder.md"]) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of EXPLORER_GIT_DIAG_COMMANDS) {
-        if (patterns.includes(cmd)) {
-          offenders.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of EXPLORER_GIT_DIAG_CAPABILITIES) {
+        if (capability(f, cmd) === "granted") offenders.push(`${f}: ${cmd}`);
       }
     }
     expect(offenders).toEqual([]);
   });
 
   it("keeps dependency mutators out of the narrow inspection roles", () => {
+    const mutators = ["npm install left-pad", "npm update left-pad", "npm ci"];
     const offenders = [];
     for (const f of [...READONLY_NO_ECHO_AGENTS, "analyzer.md", "inspector.md"]) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of ["npm install*", "npm update*", "npm ci*"]) {
-        if (patterns.includes(cmd)) {
-          offenders.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of mutators) {
+        if (capability(f, cmd) === "granted") offenders.push(`${f}: ${cmd}`);
       }
     }
     expect(offenders).toEqual([]);
