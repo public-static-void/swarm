@@ -353,6 +353,15 @@ const COMMITTER_PLAN_SPEC_READ_TARGETS = [
 // design (shell growth deserves review); a narrower grant inside a listed
 // family stays green.
 const OVERSEER_SHELL_FAMILIES = ["mkdir"];
+// Concrete example artifacts for the Overseer's three docs-only families: the
+// files the role must be able to glob and read. The grant patterns themselves
+// live only in the role definition, so a pattern reframe keeps these required
+// capabilities green.
+const OVERSEER_DOC_ARTIFACT_TARGETS = {
+  intent: "knowledge/intent-example-ses_demo-gen6.md",
+  report: "knowledge/report-example-ses_demo-gen6.md",
+  milestones: "knowledge/milestones-example-ses_demo-gen6.md",
+};
 
 // Execution verbs that make a bare `<tool> <verb>` grant a runner. The
 // wildcard-strip equality check cannot see this shape — the stripped string is
@@ -4497,24 +4506,56 @@ describe("self-session resume-handle guard", () => {
 });
 
 describe("inspector rebuild parity and overseer disk-check scope", () => {
-  it("carries rebuild-class shell grants for the verifier role", () => {
-    const patterns = new Map(bashEntries(readAgent("inspector.md")).map((e) => [e.pattern, e.mode]));
-    expect(patterns.get("make build*")).toBe("allow");
-    expect(patterns.get("cargo --version*")).toBe("allow");
+  // A docs grant pattern names one markdown artifact family beneath knowledge/;
+  // a blanket `knowledge/*.md` or an escaped path is outside the docs scope.
+  function docsScopeEscapes(patterns) {
+    return patterns.filter((p) => !/^knowledge\/[a-z-]+\*\.md$/.test(p));
+  }
+
+  it("resolves the rebuild-class shell capabilities for the verifier role", () => {
+    const inspector = readAgent("inspector.md");
+    for (const target of ["make build", "cargo --version"]) {
+      expect(
+        effectiveCapability(inspector, "shell", target),
+        `inspector must resolve ${target}`
+      ).toBe("granted");
+    }
   });
 
   it("covers the three artifact families in the overseer glob scope and no others", () => {
-    const allows = actionEntries(readAgent("overseer.md"), "glob")
+    const overseer = readAgent("overseer.md");
+    const allows = actionEntries(overseer, "glob")
       .filter((e) => e.mode === "allow")
       .map((e) => e.pattern);
-    expect(allows).toEqual([
-      "knowledge/intent-*.md",
-      "knowledge/report-*.md",
-      "knowledge/milestones-*.md",
+    expect(docsScopeEscapes(allows)).toEqual([]);
+    for (const target of Object.values(OVERSEER_DOC_ARTIFACT_TARGETS)) {
+      expect(effectiveCapability(overseer, "glob", target), `overseer must glob ${target}`).toBe(
+        "granted"
+      );
+    }
+    for (const target of [
+      "knowledge/impl-example-ses_demo-gen6.md",
+      "knowledge/checkpoint-example-ses_demo-gen6.md",
+      "knowledge/anything.md",
+    ]) {
+      expect(effectiveCapability(overseer, "glob", target), `${target} is outside the glob scope`).toBe(
+        "blocked"
+      );
+    }
+  });
+
+  it("keeps the rebuild capability under a rule reframe and reports it blocked when dropped", () => {
+    const reframed = syntheticPermissionsDocument([
+      { action: "shell", resource: "cargo --version*", effect: "allow" },
+      { action: "shell", resource: "make build*", effect: "allow" },
+      { action: "shell", resource: "*", effect: "deny" },
     ]);
-    expect(allows).not.toContain("knowledge/*.md");
-    expect(allows).not.toContain("knowledge/impl-*.md");
-    expect(allows).not.toContain("knowledge/checkpoint-*.md");
+    const dropped = syntheticPermissionsDocument([
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+    expect(effectiveCapability(reframed, "shell", "make build")).toBe("granted");
+    expect(effectiveCapability(reframed, "shell", "cargo --version")).toBe("granted");
+    expect(effectiveCapability(dropped, "shell", "make build")).toBe("blocked");
   });
 
   it("holds deny-by-default with family-scoped shell and docs-scoped reads", () => {
@@ -4522,36 +4563,52 @@ describe("inspector rebuild parity and overseer disk-check scope", () => {
   });
 
   it("admits a legitimate scoped grant without tripping the invariants", () => {
-    const base = permissionRules(readAgent("overseer.md"));
-    const extended = base.concat([
-      { action: "shell", resource: "mkdir scratch-*", effect: "allow" },
-      { action: "read", resource: "knowledge/extra-*.md", effect: "allow" },
-    ]);
+    const extended = permissionRules(
+      syntheticPermissionsDocument([
+        { action: "read", resource: "*", effect: "deny" },
+        { action: "read", resource: "knowledge/extra-*.md", effect: "allow" },
+        { action: "shell", resource: "*", effect: "deny" },
+        { action: "shell", resource: "mkdir scratch-*", effect: "allow" },
+        { action: "glob", resource: "*", effect: "deny" },
+        { action: "edit", resource: "*", effect: "deny" },
+      ])
+    );
     expect(overseerScopeFindingsFor(extended)).toEqual([]);
   });
 
   it("fails closed on an unscoped grant", () => {
-    const base = permissionRules(readAgent("overseer.md"));
-    const wildcardShell = base.concat([{ action: "shell", resource: "*", effect: "allow" }]);
+    const wildcardShell = permissionRules(
+      syntheticPermissionsDocument([
+        { action: "read", resource: "*", effect: "deny" },
+        { action: "shell", resource: "*", effect: "allow" },
+      ])
+    );
     expect(overseerScopeFindingsFor(wildcardShell)).not.toEqual([]);
-    const outsideDocs = base.concat([{ action: "read", resource: "src/*.ts", effect: "allow" }]);
+    const outsideDocs = permissionRules(
+      syntheticPermissionsDocument([
+        { action: "read", resource: "*", effect: "deny" },
+        { action: "read", resource: "src/*.ts", effect: "allow" },
+      ])
+    );
     expect(overseerScopeFindingsFor(outsideDocs)).not.toEqual([]);
   });
 });
 
 describe("harmless version-probe class", () => {
-  it("carries the toolchain version probes together for the implementation role", () => {
-    const patterns = bashEntries(readAgent("artisan.md")).map((e) => e.pattern);
-    for (const cmd of ["cargo --version*", "rustc --version*", "node --version*"]) {
-      expect(patterns).toContain(cmd);
+  it("resolves the toolchain version probes for the implementation role", () => {
+    const artisan = readAgent("artisan.md");
+    for (const target of ["cargo --version", "rustc --version", "node --version"]) {
+      expect(
+        effectiveCapability(artisan, "shell", target),
+        `artisan must resolve ${target}`
+      ).toBe("granted");
     }
   });
 
-  it("holds the idiomatic build target as a scoped grant for the implementation role", () => {
-    const allows = bashEntries(readAgent("artisan.md"))
-      .filter((e) => e.mode === "allow")
-      .map((e) => e.pattern);
-    expect(allows).toContain("make build*");
+  it("holds the idiomatic build target as a scoped capability for the implementation role", () => {
+    const artisan = readAgent("artisan.md");
+    expect(effectiveCapability(artisan, "shell", "make build")).toBe("granted");
+    expect(effectiveCapability(artisan, "shell", "make install")).toBe("blocked");
   });
 
   it("requires green-gate evidence with a denial delta row before dispatch", () => {
