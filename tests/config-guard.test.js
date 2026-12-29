@@ -255,6 +255,10 @@ const COMMITTER_LIST_CAPABILITIES = ["ls -la", "git ls-files"];
 // verb plus the analysis role's node probe family. One coherent decision, so
 // the membership is pinned as a unit — a row that drifts out of a role file or
 // a role that grows an entry the decision never granted reddens here.
+// The corrected permission-wall matrix: the audit roles' tracked-file inventory
+// verb plus the analysis role's node probe family. One coherent decision, so
+// the membership is pinned as a unit — a row that drifts out of a role file or
+// a role that grows an entry the decision never granted reddens here.
 const PERMISSION_WALL_MATRIX = {
   "explorer.md": ["git ls-files*"],
   "analyzer.md": ["git ls-files*", "node --version*", "node --check*", "node --test*"],
@@ -343,7 +347,12 @@ const ANALYZER_BUILDER_INSTALLER_CAPABILITIES = [
   "composer install", "cmake --build build", "gradle build", "uv sync",
 ];
 const RUST_FMT_CHECK_AGENTS = ["inspector.md", "analyzer.md"];
-const COMMITTER_PLAN_SPEC_READ = ["knowledge/plan-*.md", "knowledge/spec-*.md"];
+// Concrete plan and spec artifacts the committer must be able to read to commit
+// the revision; the read grant patterns live only in the role definition.
+const COMMITTER_PLAN_SPEC_READ_TARGETS = [
+  "knowledge/plan-example-ses-example-gen0.md",
+  "knowledge/spec-example-ses-example-gen0.md",
+];
 // Verb families the overseer shell scope admits. A new family reddens by
 // design (shell growth deserves review); a narrower grant inside a listed
 // family stays green.
@@ -1370,17 +1379,22 @@ describe("git force-add staging guard", () => {
 // scratch grant and no shell verb that edits or removes files; every other role
 // keeps its KD-only scope. No role holds a broader deletion verb, a clean verb,
 // or a move verb as the scratch route.
-const SCRATCH_DIR_PATTERN = ".swarm/tmp/*";
-const SCRATCH_REMOVAL = "rm .swarm/tmp/*";
+// Concrete scratch artifacts a scratch role must be able to write, read, and
+// remove; the grant patterns themselves live only in the role definitions.
+const SCRATCH_PROOF_ARTIFACT = ".swarm/tmp/proof.md";
+const SCRATCH_REMOVAL_TARGET = "rm .swarm/tmp/proof.md";
 const SCRATCH_ROLES = ["analyzer.md", "artisan.md", "inspector.md"];
 
 describe("scratch-scoped removal grant", () => {
-  it("holds the scoped removal allow in each scratch role", () => {
+  it("holds the scoped removal capability in each scratch role", () => {
     const missing = [];
     for (const file of SCRATCH_ROLES) {
-      const entries = bashEntries(readAgent(file));
-      if (!entries.some((e) => e.pattern === SCRATCH_REMOVAL && e.mode === "allow")) {
-        missing.push(`${file}: ${SCRATCH_REMOVAL}`);
+      const content = readAgent(file);
+      if (effectiveCapability(content, "shell", SCRATCH_REMOVAL_TARGET) !== "granted") {
+        missing.push(`${file}: ${SCRATCH_REMOVAL_TARGET}`);
+      }
+      if (effectiveCapability(content, "shell", "rm notes.md") !== "blocked") {
+        missing.push(`${file}: removal outside the scratch directory`);
       }
     }
     expect(missing).toEqual([]);
@@ -1420,22 +1434,39 @@ describe("scratch-scoped removal grant", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("scopes the scratch read and write grants to the scratch directory", () => {
+  it("scopes the scratch read and write capability to the scratch directory", () => {
     for (const file of SCRATCH_ROLES) {
       const content = readAgent(file);
+      expect(
+        effectiveCapability(content, "edit", SCRATCH_PROOF_ARTIFACT),
+        `${file} must hold the scratch write capability`
+      ).toBe("granted");
+      expect(
+        effectiveCapability(content, "read", SCRATCH_PROOF_ARTIFACT),
+        `${file} must hold the scratch read capability`
+      ).toBe("granted");
+      const blanketEdit = effectiveCapability(content, "edit", "outside-scope.txt") === "granted";
+      if (blanketEdit) continue;
       const editAllows = actionEntries(content, "edit")
         .filter((e) => e.mode === "allow")
         .map((e) => e.pattern);
-      if (file !== "artisan.md") {
-        expect(editAllows, `${file} must carry the scratch write allow`).toContain(SCRATCH_DIR_PATTERN);
-      } else {
-        expect(editAllows).toContain("*");
-      }
-      const readAllows = actionEntries(content, "read")
-        .filter((e) => e.mode === "allow")
-        .map((e) => e.pattern);
-      expect(readAllows, `${file} reads scratch through its workspace read allow`).toContain("*");
+      const escaped = editAllows.filter((p) => !/^(knowledge\/|\.swarm\/tmp\/)/.test(p));
+      expect(escaped, `${file} holds edit scope outside its KDs and the scratch directory`).toEqual(
+        []
+      );
     }
+  });
+
+  it("keeps the scratch removal capability under a rule reframe and reports it blocked when dropped", () => {
+    const reframed = syntheticPermissionsDocument([
+      { action: "shell", resource: "rm .swarm/tmp/*", effect: "allow" },
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+    const dropped = syntheticPermissionsDocument([
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+    expect(effectiveCapability(reframed, "shell", SCRATCH_REMOVAL_TARGET)).toBe("granted");
+    expect(effectiveCapability(dropped, "shell", SCRATCH_REMOVAL_TARGET)).toBe("blocked");
   });
 
   it("keeps the committer out of scratch and off file-editing shell verbs", () => {
@@ -1446,6 +1477,8 @@ describe("scratch-scoped removal grant", () => {
       ...bashEntries(committer),
     ].filter((e) => e.pattern.includes(".swarm/tmp"));
     expect(scratchGrants).toEqual([]);
+    expect(effectiveCapability(committer, "edit", SCRATCH_PROOF_ARTIFACT)).toBe("blocked");
+    expect(effectiveCapability(committer, "shell", SCRATCH_REMOVAL_TARGET)).toBe("blocked");
     const fileVerbs = bashEntries(committer)
       .filter((e) => e.mode === "allow")
       .map((e) => e.pattern)
@@ -1461,32 +1494,68 @@ describe("scratch-scoped removal grant", () => {
 describe("committer plan/spec read contract", () => {
   const committer = readAgent("committer.md");
 
-  it("grants read access to plan and spec KDs and keeps edit access scoped away", () => {
-    const readPatterns = actionEntries(committer, "read").map((e) => e.pattern);
-    const editPatterns = actionEntries(committer, "edit").map((e) => e.pattern);
-    const missing = COMMITTER_PLAN_SPEC_READ.filter((p) => !readPatterns.includes(p));
-    expect(missing).toEqual([]);
-    const granted = editPatterns.filter((p) => /^knowledge\/(plan|spec)-/.test(p));
+  it("grants read capability for plan and spec KDs and keeps edit capability off them", () => {
+    for (const target of COMMITTER_PLAN_SPEC_READ_TARGETS) {
+      expect(
+        effectiveCapability(committer, "read", target),
+        `committer must read ${target}`
+      ).toBe("granted");
+      expect(
+        effectiveCapability(committer, "edit", target),
+        `committer must not edit ${target}`
+      ).toBe("blocked");
+    }
+    const editAllows = actionEntries(committer, "edit")
+      .filter((e) => e.mode === "allow")
+      .map((e) => e.pattern);
+    const granted = editAllows.filter((p) => /^knowledge\/(plan|spec)-/.test(p));
     expect(granted).toEqual([]);
   });
 
-  it("grants committer read access to composed, process, and report KD types", () => {
-    const readPatterns = actionEntries(readAgent("committer.md"), "read").map((e) => e.pattern);
-    const editPatterns = actionEntries(readAgent("committer.md"), "edit").map((e) => e.pattern);
+  it("grants read capability for composed, process, and report KD types and keeps edit off them", () => {
     const closureTypes = ["composed", "process", "report"];
-    const missing = closureTypes.map((t) => `knowledge/${t}-*.md`).filter((p) => !readPatterns.includes(p));
-    expect(missing).toEqual([]);
-    const grantedEdits = editPatterns.filter((p) => /^knowledge\/(composed|process|report)-/.test(p));
+    for (const type of closureTypes) {
+      const target = `knowledge/${type}-example-ses-example-gen0.md`;
+      expect(effectiveCapability(committer, "read", target), `committer must read ${target}`).toBe(
+        "granted"
+      );
+      expect(
+        effectiveCapability(committer, "edit", target),
+        `committer must not edit ${target}`
+      ).toBe("blocked");
+    }
+    const editAllows = actionEntries(committer, "edit")
+      .filter((e) => e.mode === "allow")
+      .map((e) => e.pattern);
+    const grantedEdits = editAllows.filter((p) =>
+      /^knowledge\/(composed|process|report)-/.test(p)
+    );
     expect(grantedEdits).toEqual([]);
   });
 
-  it("keeps the blanket read deny on the committer — the read tool is out of its entitlement by design", () => {
+  it("keeps the deny-by-default read posture with no wildcard read allow", () => {
     // The rejected committer read proposal must not sneak back through a later
-    // edit: the wildcard read stays denied and no wildcard read allow appears.
-    const readRules = actionEntries(readAgent("committer.md"), "read");
-    const blanket = readRules.filter((e) => e.pattern === "*");
-    expect(blanket.map((e) => e.mode)).toEqual(["deny"]);
-    expect(readRules.filter((e) => e.pattern === "*" && e.mode === "allow")).toEqual([]);
+    // edit: the wildcard read baseline stays a deny and no wildcard read allow
+    // appears, so any target outside the explicit KD grants stays blocked.
+    const readRules = permissionRules(committer).filter((r) => r.action === "read");
+    expect(readRules.some((r) => r.resource === "*" && r.effect === "deny")).toBe(true);
+    expect(readRules.some((r) => r.resource === "*" && r.effect === "allow")).toBe(false);
+    expect(
+      effectiveCapability(committer, "read", "knowledge/milestones-example-gen6.md")
+    ).toBe("blocked");
+  });
+
+  it("keeps the plan/spec read capability under a rule reframe and reports it blocked when dropped", () => {
+    const withGrant = syntheticPermissionsDocument([
+      { action: "read", resource: "knowledge/plan-*.md", effect: "allow" },
+      { action: "read", resource: "*", effect: "deny" },
+    ]);
+    const withoutGrant = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "deny" },
+    ]);
+    const target = "knowledge/plan-example-ses-example-gen0.md";
+    expect(effectiveCapability(withGrant, "read", target)).toBe("granted");
+    expect(effectiveCapability(withoutGrant, "read", target)).toBe("blocked");
   });
 });
 
