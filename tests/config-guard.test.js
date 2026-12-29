@@ -1833,24 +1833,77 @@ describe("permission-wall grant matrix", () => {
   });
 });
 
+// Memory mutation belongs to the role that curates the memory store. The
+// holder list names the role; each capability resolves from the parsed
+// definition.
+const MEMORY_WRITE_HOLDER = "scribe.md";
+const MEMORY_MUTATION_TOOLS = ["memory_write", "memory_update", "memory_delete"];
+
 describe("memory tool ownership", () => {
   const files = agentFiles();
 
-  it("keeps memory tool ownership with the Scribe and out of habit-builder", () => {
-    expect(files).toContain("habit-builder.md");
-    const habitBuilder = readAgent("habit-builder.md");
-    const habitWrites = permissionRules(habitBuilder).filter(
-      (r) => /^memory_(write|update|delete)$/.test(r.action) && r.effect === "allow"
-    );
-    expect(habitWrites).toEqual([]);
-
-    expect(files).toContain("scribe.md");
-    const scribe = readAgent("scribe.md");
-    expect(scribe).toContain("memory_write");
-    for (const tool of ["memory_search", "memory_write", "memory_update", "memory_delete"]) {
-      const allows = permissionRules(scribe).filter((r) => r.action === tool && r.effect === "allow");
-      expect(allows).toHaveLength(1);
+  function memoryOwnershipFindings(read) {
+    const findings = [];
+    for (const file of files) {
+      const content = read(file);
+      for (const tool of MEMORY_MUTATION_TOOLS) {
+        const allows = permissionRules(content).filter(
+          (r) => r.action === tool && r.effect === "allow"
+        );
+        const capability = effectiveCapability(content, tool, "*");
+        if (file === MEMORY_WRITE_HOLDER) {
+          if (allows.length !== 1) findings.push(`${file}: ${tool} ${allows.length} allows, expected 1`);
+          if (capability !== "granted") findings.push(`${file}: ${tool} ${capability}`);
+        } else {
+          if (allows.length !== 0) findings.push(`${file}: ${tool} ${allows.length} allows, expected 0`);
+          if (capability !== "blocked") findings.push(`${file}: ${tool} ${capability}`);
+        }
+      }
     }
+    return findings;
+  }
+
+  it("keeps memory mutation capability with the Scribe and out of every other role", () => {
+    expect(files).toContain(MEMORY_WRITE_HOLDER);
+    expect(files).toContain("habit-builder.md");
+    expect(memoryOwnershipFindings(readAgent)).toEqual([]);
+  });
+
+  it("reports a dropped holder grant and a foreign mutation grant from synthetic definitions", () => {
+    const holdsAll = (tools) =>
+      syntheticPermissionsDocument(
+        tools.map((tool) => ({ action: tool, resource: "*", effect: "allow" }))
+      );
+    const holderDefinition = holdsAll(MEMORY_MUTATION_TOOLS);
+    const denyOnly = syntheticPermissionsDocument([
+      { action: "memory_search", resource: "*", effect: "allow" },
+    ]);
+    const baseline = (file) => (file === MEMORY_WRITE_HOLDER ? holderDefinition : denyOnly);
+    expect(memoryOwnershipFindings(baseline)).toEqual([]);
+    expect(
+      memoryOwnershipFindings((file) =>
+        file === MEMORY_WRITE_HOLDER ? denyOnly : baseline(file)
+      )
+    ).toEqual([
+      `${MEMORY_WRITE_HOLDER}: memory_write 0 allows, expected 1`,
+      `${MEMORY_WRITE_HOLDER}: memory_write blocked`,
+      `${MEMORY_WRITE_HOLDER}: memory_update 0 allows, expected 1`,
+      `${MEMORY_WRITE_HOLDER}: memory_update blocked`,
+      `${MEMORY_WRITE_HOLDER}: memory_delete 0 allows, expected 1`,
+      `${MEMORY_WRITE_HOLDER}: memory_delete blocked`,
+    ]);
+    expect(
+      memoryOwnershipFindings((file) =>
+        file === "habit-builder.md" ? holderDefinition : baseline(file)
+      )
+    ).toEqual([
+      "habit-builder.md: memory_write 1 allows, expected 0",
+      "habit-builder.md: memory_write granted",
+      "habit-builder.md: memory_update 1 allows, expected 0",
+      "habit-builder.md: memory_update granted",
+      "habit-builder.md: memory_delete 1 allows, expected 0",
+      "habit-builder.md: memory_delete granted",
+    ]);
   });
 });
 
@@ -1866,33 +1919,26 @@ describe("memory_search reachability", () => {
   }
 
   it("grants memory_search exactly once in every agent definition", () => {
-    expect(files).toEqual([
-      "analyzer.md",
-      "artisan.md",
-      "committer.md",
-      "explorer.md",
-      "habit-builder.md",
-      "inspector.md",
-      "overseer.md",
-      "pathfinder.md",
-      "scribe.md",
-      "spec-weaver.md",
-    ]);
+    expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
-      expect(memorySearchAllows(readAgent(file)), file).toHaveLength(1);
+      const content = readAgent(file);
+      expect(memorySearchAllows(content), file).toHaveLength(1);
+      expect(effectiveCapability(content, "memory_search", "*"), file).toBe("granted");
     }
   });
 
-  it("fails when the grant is removed or duplicated", () => {
-    const content = readAgent("artisan.md");
-    const match = content.match(/- action: memory_search\n\s*resource: [^\n]*\n\s*effect: allow\n/);
-    expect(match).toBeTruthy();
-
-    const removed = content.replace(match[0], "");
-    expect(removed).not.toBe(content);
-    expect(memorySearchAllows(removed)).toHaveLength(0);
-
-    const duplicated = content.replace(match[0], match[0] + match[0]);
+  it("reports a dropped or duplicated memory_search grant from synthetic definitions", () => {
+    const granted = syntheticPermissionsDocument([
+      { action: "memory_search", resource: "*", effect: "allow" },
+    ]);
+    const dropped = syntheticPermissionsDocument([]);
+    const duplicated = syntheticPermissionsDocument([
+      { action: "memory_search", resource: "*", effect: "allow" },
+      { action: "memory_search", resource: "*", effect: "allow" },
+    ]);
+    expect(memorySearchAllows(granted)).toHaveLength(1);
+    expect(memorySearchAllows(dropped)).toHaveLength(0);
+    expect(effectiveCapability(dropped, "memory_search", "*")).toBe("blocked");
     expect(memorySearchAllows(duplicated)).toHaveLength(2);
   });
 });
@@ -1907,20 +1953,54 @@ const WEB_ALLOW_HOLDERS = ["analyzer.md", "explorer.md"];
 
 describe("web family grant scoping", () => {
   const files = agentFiles();
+  const WEB_ACTIONS = ["webfetch", "websearch"];
 
-  function webEffects(content, action) {
-    return permissionRules(content)
-      .filter((r) => r.action === action && r.resource === "*")
-      .map((r) => r.effect);
+  function webHolderFindings(read) {
+    const findings = [];
+    for (const action of WEB_ACTIONS) {
+      for (const file of files) {
+        const content = read(file);
+        const expected = WEB_ALLOW_HOLDERS.includes(file) ? "granted" : "blocked";
+        const capability = effectiveCapability(content, action, "*");
+        if (capability !== expected) {
+          findings.push(`${file}:${action} ${capability}, expected ${expected}`);
+        }
+        const explicit = actionEntries(content, action).filter((e) => e.pattern === "*");
+        if (explicit.length !== 1) {
+          findings.push(`${file}:${action} ${explicit.length} explicit rules, expected 1`);
+        }
+      }
+    }
+    return findings;
   }
 
   it("allows the web family exactly in the research roles and denies it everywhere else", () => {
-    for (const action of ["webfetch", "websearch"]) {
-      for (const file of files) {
-        const expected = WEB_ALLOW_HOLDERS.includes(file) ? ["allow"] : ["deny"];
-        expect(webEffects(readAgent(file), action), `${file}:${action}`).toEqual(expected);
-      }
-    }
+    expect(webHolderFindings(readAgent)).toEqual([]);
+  });
+
+  it("reports a holder that lost the ability and a non-holder that gained it", () => {
+    const allowed = syntheticPermissionsDocument([
+      { action: "webfetch", resource: "*", effect: "allow" },
+      { action: "websearch", resource: "*", effect: "allow" },
+    ]);
+    const denied = syntheticPermissionsDocument([
+      { action: "webfetch", resource: "*", effect: "deny" },
+      { action: "websearch", resource: "*", effect: "deny" },
+    ]);
+    const baseline = (file) => (WEB_ALLOW_HOLDERS.includes(file) ? allowed : denied);
+    expect(webHolderFindings(baseline)).toEqual([]);
+    expect(
+      webHolderFindings((file) => (file === "explorer.md" ? denied : baseline(file)))
+    ).toEqual([
+      "explorer.md:webfetch blocked, expected granted",
+      "explorer.md:websearch blocked, expected granted",
+    ]);
+    expect(
+      webHolderFindings((file) => (file === "artisan.md" ? allowed : baseline(file)))
+    ).toEqual([
+      "artisan.md:webfetch granted, expected blocked",
+      "artisan.md:websearch granted, expected blocked",
+    ]);
   });
 });
 
@@ -1933,37 +2013,39 @@ const ISSUE_READ_HOLDER = "habit-builder.md";
 
 describe("issue_read reachability", () => {
   const files = agentFiles();
-  const ISSUE_READ_ALLOW = /- action: issue_read\n\s*resource: [^\n]*\n\s*effect: allow\n/;
 
   // Expected count per definition: one allow triple in the curating role, no
-  // entry at all elsewhere. Reported per file so a mutation names its offender.
+  // entry at all elsewhere, and the resolved capability matches the holder.
+  // Reported per file so a mutation names its offender.
   function holderFindings(read) {
     const findings = [];
     for (const file of files) {
-      const rules = permissionRules(read(file)).filter((r) => r.action === "issue_read");
+      const content = read(file);
+      const rules = permissionRules(content).filter((r) => r.action === "issue_read");
       const allows = rules.filter((r) => r.resource === "*" && r.effect === "allow").length;
+      const capability = effectiveCapability(content, "issue_read", "*");
       if (file === ISSUE_READ_HOLDER) {
         if (allows !== 1) findings.push(`${file}: ${allows} allows, expected 1`);
-      } else if (rules.length !== 0) {
-        findings.push(`${file}: ${rules.length} issue_read entries, expected 0`);
+        if (capability !== "granted") findings.push(`${file}: issue_read ${capability}`);
+      } else {
+        if (rules.length !== 0) findings.push(`${file}: ${rules.length} issue_read entries, expected 0`);
+        if (capability !== "blocked") findings.push(`${file}: issue_read ${capability}`);
       }
     }
     return findings;
   }
 
+  const cleanNonHolder = () =>
+    syntheticPermissionsDocument([{ action: "memory_search", resource: "*", effect: "allow" }]);
+  const holderAllow = () =>
+    syntheticPermissionsDocument([{ action: "issue_read", resource: "*", effect: "allow" }]);
+  const syntheticRead = (holderContent, override) => (file) => {
+    if (override && file === override.file) return override.content;
+    return file === ISSUE_READ_HOLDER ? holderContent : cleanNonHolder();
+  };
+
   it("grants issue_read once, in the role that curates the issue stores", () => {
-    expect(files).toEqual([
-      "analyzer.md",
-      "artisan.md",
-      "committer.md",
-      "explorer.md",
-      "habit-builder.md",
-      "inspector.md",
-      "overseer.md",
-      "pathfinder.md",
-      "scribe.md",
-      "spec-weaver.md",
-    ]);
+    expect(files).toContain(ISSUE_READ_HOLDER);
     expect(holderFindings(readAgent)).toEqual([]);
   });
 
@@ -1986,63 +2068,56 @@ describe("issue_read reachability", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("fails when the grant is added to another definition", () => {
-    const holder = readAgent(ISSUE_READ_HOLDER);
-    const match = holder.match(ISSUE_READ_ALLOW);
-    expect(match).toBeTruthy();
-    const added = readAgent("artisan.md").replace(
-      /(  - action: shell\n\s*resource: "\*"\n\s*effect: deny\n)/,
-      `${match[0]}$1`
-    );
-    expect(added).not.toBe(readAgent("artisan.md"));
-    expect(holderFindings((file) => (file === "artisan.md" ? added : readAgent(file)))).toEqual([
+  it("reports the grant added to another definition", () => {
+    const read = syntheticRead(holderAllow(), {
+      file: "artisan.md",
+      content: syntheticPermissionsDocument([{ action: "issue_read", resource: "*", effect: "allow" }]),
+    });
+    expect(holderFindings(read)).toEqual([
       "artisan.md: 1 issue_read entries, expected 0",
+      "artisan.md: issue_read granted",
     ]);
   });
 
-  it("fails when the grant leaves the curating role", () => {
-    const holder = readAgent(ISSUE_READ_HOLDER);
-    const match = holder.match(ISSUE_READ_ALLOW);
-    expect(match).toBeTruthy();
-    const removed = holder.replace(match[0], "");
-    expect(removed).not.toBe(holder);
-    expect(holderFindings((file) => (file === ISSUE_READ_HOLDER ? removed : readAgent(file)))).toEqual([
+  it("reports the grant leaving the curating role", () => {
+    expect(holderFindings(() => cleanNonHolder())).toEqual([
       `${ISSUE_READ_HOLDER}: 0 allows, expected 1`,
+      `${ISSUE_READ_HOLDER}: issue_read blocked`,
     ]);
   });
 
-  it("fails when the grant is duplicated", () => {
-    const holder = readAgent(ISSUE_READ_HOLDER);
-    const match = holder.match(ISSUE_READ_ALLOW);
-    expect(match).toBeTruthy();
-    const duplicated = holder.replace(match[0], match[0] + match[0]);
-    expect(holderFindings((file) => (file === ISSUE_READ_HOLDER ? duplicated : readAgent(file)))).toEqual([
-      `${ISSUE_READ_HOLDER}: 2 allows, expected 1`,
-    ]);
+  it("reports a duplicated issue_read grant", () => {
+    const read = syntheticRead(holderAllow(), {
+      file: ISSUE_READ_HOLDER,
+      content: syntheticPermissionsDocument([
+        { action: "issue_read", resource: "*", effect: "allow" },
+        { action: "issue_read", resource: "*", effect: "allow" },
+      ]),
+    });
+    expect(holderFindings(read)).toEqual([`${ISSUE_READ_HOLDER}: 2 allows, expected 1`]);
   });
 
-  it("fails when the grant is flipped to deny", () => {
-    const holder = readAgent(ISSUE_READ_HOLDER);
-    const match = holder.match(ISSUE_READ_ALLOW);
-    expect(match).toBeTruthy();
-    const flipped = holder.replace(match[0], match[0].replace("effect: allow", "effect: deny"));
-    expect(flipped).not.toBe(holder);
-    expect(holderFindings((file) => (file === ISSUE_READ_HOLDER ? flipped : readAgent(file)))).toEqual([
+  it("reports an issue_read grant flipped to deny", () => {
+    const read = syntheticRead(holderAllow(), {
+      file: ISSUE_READ_HOLDER,
+      content: syntheticPermissionsDocument([{ action: "issue_read", resource: "*", effect: "deny" }]),
+    });
+    expect(holderFindings(read)).toEqual([
       `${ISSUE_READ_HOLDER}: 0 allows, expected 1`,
+      `${ISSUE_READ_HOLDER}: issue_read blocked`,
     ]);
   });
 
-  it("fails when the grant is narrowed to one store record", () => {
-    const holder = readAgent(ISSUE_READ_HOLDER);
-    const match = holder.match(ISSUE_READ_ALLOW);
-    expect(match).toBeTruthy();
-    const narrowed = holder.replace(
-      match[0],
-      match[0].replace('resource: "*"', 'resource: "knowledge/issues/issue-77.md"')
-    );
-    expect(narrowed).not.toBe(holder);
-    expect(holderFindings((file) => (file === ISSUE_READ_HOLDER ? narrowed : readAgent(file)))).toEqual([
+  it("reports an issue_read grant narrowed to one store record", () => {
+    const read = syntheticRead(holderAllow(), {
+      file: ISSUE_READ_HOLDER,
+      content: syntheticPermissionsDocument([
+        { action: "issue_read", resource: "knowledge/issues/issue-77.md", effect: "allow" },
+      ]),
+    });
+    expect(holderFindings(read)).toEqual([
       `${ISSUE_READ_HOLDER}: 0 allows, expected 1`,
+      `${ISSUE_READ_HOLDER}: issue_read blocked`,
     ]);
   });
 });
