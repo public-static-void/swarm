@@ -1036,6 +1036,22 @@ describe("agent permission allowlists", () => {
     }
     expect(offenders).toEqual([]);
   });
+
+  it("keeps a capability green under a reframe and red when the grant is dropped", () => {
+    const reframe = syntheticPermissionsDocument([
+      { action: "shell", resource: "*", effect: "deny" },
+      { action: "shell", resource: "cat*", effect: "allow" },
+    ]);
+    // Equivalent rule set: same grants, reordered with quoted resources.
+    const reordered =
+      '---\npermissions:\n  - action: shell\n    resource: "cat*"\n    effect: allow\n  - action: shell\n    resource: "*"\n    effect: deny\n---\n';
+    const dropped = syntheticPermissionsDocument([
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+    expect(effectiveCapability(reframe, "shell", "cat README.md")).toBe("granted");
+    expect(effectiveCapability(reordered, "shell", "cat README.md")).toBe("granted");
+    expect(effectiveCapability(dropped, "shell", "cat README.md")).toBe("blocked");
+  });
 });
 
 // Metadata-block purity (frontmatter is data): the leading `--- … ---` region
