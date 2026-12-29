@@ -251,20 +251,16 @@ const ANALYZER_READ_BASELINE_CAPABILITIES = [
   "du -sh .", "df -h",
 ];
 const COMMITTER_LIST_CAPABILITIES = ["ls -la", "git ls-files"];
-// The corrected permission-wall matrix: the audit roles' tracked-file inventory
-// verb plus the analysis role's node probe family. One coherent decision, so
-// the membership is pinned as a unit — a row that drifts out of a role file or
-// a role that grows an entry the decision never granted reddens here.
-// The corrected permission-wall matrix: the audit roles' tracked-file inventory
-// verb plus the analysis role's node probe family. One coherent decision, so
-// the membership is pinned as a unit — a row that drifts out of a role file or
-// a role that grows an entry the decision never granted reddens here.
-const PERMISSION_WALL_MATRIX = {
-  "explorer.md": ["git ls-files*"],
-  "analyzer.md": ["git ls-files*", "node --version*", "node --check*", "node --test*"],
-  "inspector.md": ["git ls-files*"],
-  "artisan.md": ["git ls-files*"],
-};
+// The permission-wall decision grants the audit roles the tracked-file
+// inventory verb and the analysis role the node probe family. These lists name
+// roles only: the capability resolves from each role's parsed definition, and
+// an inventory grant outside the holder set reddens here.
+const FILE_INVENTORY_REQUIRED_HOLDERS = ["explorer.md", "analyzer.md", "inspector.md", "artisan.md"];
+// The committer's inventory capability predates the matrix decision and stands
+// outside it; the boundary set admits it without re-granting the verb.
+const FILE_INVENTORY_HOLDERS = [...FILE_INVENTORY_REQUIRED_HOLDERS, "committer.md"];
+const NODE_PROBE_TARGETS = ["node --version", "node --check script.js", "node --test"];
+const NODE_PROBE_HOLDER = "analyzer.md";
 const SCAN_AGENTS = ["analyzer.md", "artisan.md", "inspector.md"];
 // Per-capability owners: the python scan probe is a scanner-role capability
 // (the builder holds it for dependency work, the verifier for scan parity)
@@ -1755,34 +1751,40 @@ describe("role read scope for the payload and lifecycle KDs", () => {
 
 describe("permission-wall grant matrix", () => {
   const files = agentFiles();
-  const entriesByFile = new Map(
-    files.map((f) => [f, bashEntries(readAgent(f))])
-  );
+  const contentByFile = new Map(files.map((f) => [f, readAgent(f)]));
 
-  it("holds every matrix entry as an allow in its pinned role file", () => {
-    const missing = [];
-    for (const [f, commands] of Object.entries(PERMISSION_WALL_MATRIX)) {
-      const allowed = entriesByFile.get(f).filter((e) => e.mode === "allow").map((e) => e.pattern);
-      for (const cmd of commands) {
-        if (!allowed.includes(cmd)) missing.push(`${f}: ${cmd}`);
+  function matrixCapabilityGaps(read) {
+    const gaps = [];
+    for (const role of FILE_INVENTORY_REQUIRED_HOLDERS) {
+      if (effectiveCapability(read(role), "shell", "git ls-files") !== "granted") {
+        gaps.push(`${role}: git ls-files`);
       }
     }
-    expect(missing).toEqual([]);
+    for (const target of NODE_PROBE_TARGETS) {
+      if (effectiveCapability(read(NODE_PROBE_HOLDER), "shell", target) !== "granted") {
+        gaps.push(`${NODE_PROBE_HOLDER}: ${target}`);
+      }
+    }
+    return gaps;
+  }
+
+  function inventoryOutsiders(read) {
+    const offenders = [];
+    for (const file of files) {
+      if (FILE_INVENTORY_HOLDERS.includes(file)) continue;
+      if (effectiveCapability(read(file), "shell", "git ls-files") === "granted") {
+        offenders.push(`${file}: git ls-files`);
+      }
+    }
+    return offenders;
+  }
+
+  it("resolves the inventory capability for the audit roles and the node probe family for the analysis role", () => {
+    expect(matrixCapabilityGaps((file) => contentByFile.get(file))).toEqual([]);
   });
 
-  it("keeps the file-inventory verb out of roles outside the matrix rows", () => {
-    // The committer's inventory entry is pre-existing and stands outside the
-    // matrix; every other role must not grow it without re-opening the decision.
-    const offenders = [];
-    for (const f of files) {
-      if (f === "committer.md") continue;
-      const pinned = PERMISSION_WALL_MATRIX[f] ?? [];
-      if (pinned.includes("git ls-files*")) continue;
-      for (const { pattern, mode } of entriesByFile.get(f)) {
-        if (pattern === "git ls-files*" && mode === "allow") offenders.push(`${f}: ${pattern}`);
-      }
-    }
-    expect(offenders).toEqual([]);
+  it("keeps the file-inventory capability with its holders and out of every other role", () => {
+    expect(inventoryOutsiders((file) => contentByFile.get(file))).toEqual([]);
   });
 
   it("holds no bare git ls wildcard in any role file", () => {
@@ -1790,12 +1792,44 @@ describe("permission-wall grant matrix", () => {
     // sweeps every ls-shaped subcommand under it, so only the exact verb form is admissible.
     const offenders = [];
     for (const f of files) {
-      for (const { pattern } of entriesByFile.get(f)) {
+      for (const { pattern } of bashEntries(contentByFile.get(f))) {
         const stripped = pattern.replace(/\*+$/, "");
         if (stripped === "git ls" || stripped === "git ls *") offenders.push(`${f}: ${pattern}`);
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it("reports a dropped or outsider inventory capability from synthetic definitions", () => {
+    const inventoryGrant = syntheticPermissionsDocument([
+      { action: "shell", resource: "git ls-files*", effect: "allow" },
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+    const analyzerProbeGrant = syntheticPermissionsDocument([
+      { action: "shell", resource: "git ls-files*", effect: "allow" },
+      { action: "shell", resource: "node --version*", effect: "allow" },
+      { action: "shell", resource: "node --check*", effect: "allow" },
+      { action: "shell", resource: "node --test*", effect: "allow" },
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+    const denyOnly = syntheticPermissionsDocument([
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+    const baseline = (file) => {
+      if (file === NODE_PROBE_HOLDER) return analyzerProbeGrant;
+      if (FILE_INVENTORY_HOLDERS.includes(file)) return inventoryGrant;
+      return denyOnly;
+    };
+    expect(matrixCapabilityGaps(baseline)).toEqual([]);
+    expect(
+      matrixCapabilityGaps((file) =>
+        file === FILE_INVENTORY_REQUIRED_HOLDERS[0] ? denyOnly : baseline(file)
+      )
+    ).toEqual([`${FILE_INVENTORY_REQUIRED_HOLDERS[0]}: git ls-files`]);
+    expect(inventoryOutsiders(baseline)).toEqual([]);
+    expect(
+      inventoryOutsiders((file) => (file === "scribe.md" ? inventoryGrant : baseline(file)))
+    ).toEqual(["scribe.md: git ls-files"]);
   });
 });
 
