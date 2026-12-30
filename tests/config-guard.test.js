@@ -4758,19 +4758,29 @@ describe("short-term note deletion scope", () => {
 // probe stays with the holders that verify ignore status as part of their
 // remit (the three read roles plus the git-lifecycle agent).
 describe("verification verb routing", () => {
-  const DOC_LINT_PATTERN = "make lint-docs*";
-  const FORMAT_CHECK_PATTERN = "make fmt-check*";
-  const REVIEW_SCAN_PATTERN = "cargo audit*";
-  const SUPPLY_MUTATION_PATTERN = "cargo update*";
-  const IGNORE_PROBE_PATTERN = "git check-ignore*";
+  const DOC_LINT_VERB = "make lint-docs";
+  const FORMAT_CHECK_VERB = "make fmt-check";
+  const DEPENDENCY_SCAN_TARGET = "cargo audit";
+  const SUPPLY_MUTATION_TARGET = "cargo update";
+  const IGNORE_PROBE_TARGET = "git check-ignore README.md";
   const IGNORE_PROBE_HOLDERS = ["analyzer.md", "committer.md", "explorer.md", "inspector.md"];
   // Reading arbitrary source and echoing text are outside the commit role's
   // remit: source reads belong to a read role, and echo carries no filesystem
   // semantics of its own.
-  const COMMITTER_WITHHELD_PATTERNS = ["cat", "echo"];
+  const COMMITTER_WITHHELD_VERBS = ["cat", "echo"];
 
   function shellAllows(content) {
     return permissionRules(content).filter((r) => r.action === "shell" && r.effect === "allow");
+  }
+
+  // A grant's verb shape strips trailing wildcards and padding so quoting or
+  // wildcard-count reframes leave the classification unchanged.
+  function grantVerb(pattern) {
+    return pattern.replace(/\*+$/, "").trim();
+  }
+
+  function namesVerb(verb, target) {
+    return verb === target || verb.startsWith(`${target} `);
   }
 
   it("leaves doc-lint and format-check verbs ungranted", () => {
@@ -4778,7 +4788,8 @@ describe("verification verb routing", () => {
     for (const file of agentFiles()) {
       const content = readAgent(file);
       for (const rule of shellAllows(content)) {
-        if (rule.resource === DOC_LINT_PATTERN || rule.resource === FORMAT_CHECK_PATTERN) {
+        const verb = grantVerb(rule.resource);
+        if (namesVerb(verb, DOC_LINT_VERB) || namesVerb(verb, FORMAT_CHECK_VERB)) {
           offenders.push(`${file}: ${rule.resource}`);
         }
       }
@@ -4787,37 +4798,36 @@ describe("verification verb routing", () => {
   });
 
   it("keeps the dependency scan with the reviewer role", () => {
-    expect(shellAllows(readAgent("artisan.md")).some((r) => r.resource === REVIEW_SCAN_PATTERN)).toBe(false);
-    expect(shellAllows(readAgent("inspector.md")).some((r) => r.resource === REVIEW_SCAN_PATTERN)).toBe(true);
+    expect(effectiveCapability(readAgent("inspector.md"), "shell", DEPENDENCY_SCAN_TARGET)).toBe(
+      "granted"
+    );
+    expect(effectiveCapability(readAgent("artisan.md"), "shell", DEPENDENCY_SCAN_TARGET)).toBe(
+      "blocked"
+    );
   });
 
   it("leaves supply-chain mutation denied everywhere", () => {
     const offenders = [];
     for (const file of agentFiles()) {
       const content = readAgent(file);
-      for (const rule of shellAllows(content)) {
-        if (rule.resource === SUPPLY_MUTATION_PATTERN || rule.resource.startsWith("cargo update")) {
-          offenders.push(`${file}: ${rule.resource}`);
-        }
+      if (effectiveCapability(content, "shell", SUPPLY_MUTATION_TARGET) === "granted") {
+        offenders.push(`${file}: ${SUPPLY_MUTATION_TARGET}`);
       }
     }
     expect(offenders).toEqual([]);
   });
 
   it("keeps the ignore probe with its holders", () => {
-    const holders = agentFiles().filter((file) =>
-      shellAllows(readAgent(file)).some((r) => r.resource === IGNORE_PROBE_PATTERN)
+    const holders = agentFiles().filter(
+      (file) => effectiveCapability(readAgent(file), "shell", IGNORE_PROBE_TARGET) === "granted"
     );
     expect(holders.sort()).toEqual(IGNORE_PROBE_HOLDERS);
   });
 
   it("keeps withheld read and echo verbs off the committer grant", () => {
-    const granted = shellAllows(readAgent("committer.md")).map((r) => r.resource);
-    const offenders = granted.filter((resource) =>
-      COMMITTER_WITHHELD_PATTERNS.some(
-        (prefix) => resource.replace(/\*+$/, "") === prefix || resource.startsWith(`${prefix} `)
-      )
-    );
+    const offenders = shellAllows(readAgent("committer.md"))
+      .map((r) => grantVerb(r.resource))
+      .filter((verb) => COMMITTER_WITHHELD_VERBS.some((withheld) => namesVerb(verb, withheld)));
     expect(offenders).toEqual([]);
   });
 });
