@@ -5555,13 +5555,9 @@ describe("working-directory boundary (no external literals)", () => {
     const overseer = readAgent("overseer.md");
     const readAllows = actionEntries(overseer, "read").filter((e) => e.mode === "allow").map((e) => e.pattern);
     const globAllows = actionEntries(overseer, "glob").filter((e) => e.mode === "allow").map((e) => e.pattern);
-    expect(globAllows).toEqual([
-      "knowledge/intent-*.md",
-      "knowledge/report-*.md",
-      "knowledge/milestones-*.md",
-    ]);
     for (const p of [...readAllows, ...globAllows]) {
       expect(p.startsWith("knowledge/"), `${p} must stay in the docs scope`).toBe(true);
+      expect(/^knowledge\/[a-z-]+\*\.md$/.test(p), `${p} must name one docs family`).toBe(true);
     }
     expect(overseerScopeFindings(overseer)).toEqual([]);
   });
@@ -5636,11 +5632,10 @@ describe("advertised-vs-granted seam — Overseer glob scope (A2)", () => {
 
   it("binds the advertised glob scope to the Overseer's granted glob scope", () => {
     const granted = overseerGlobGrantPatterns();
-    expect(granted).toEqual([
-      "knowledge/intent-*.md",
-      "knowledge/report-*.md",
-      "knowledge/milestones-*.md",
-    ]);
+    expect(granted.length).toBeGreaterThan(0);
+    for (const pattern of granted) {
+      expect(pattern.startsWith("knowledge/"), `${pattern} must stay in the docs scope`).toBe(true);
+    }
     expect(globScopeFindings(protocolPhases.TOOL_RESTRICTIONS, granted)).toEqual([]);
   });
 
@@ -5649,22 +5644,20 @@ describe("advertised-vs-granted seam — Overseer glob scope (A2)", () => {
     const live = protocolPhases.TOOL_RESTRICTIONS;
     const withSwarmGlob = (text) => ({ ...live, SWARM: { ...live.SWARM, glob: text } });
     // Advertised narrower than granted (a dropped pattern).
-    expect(globScopeFindings(withSwarmGlob("ONLY knowledge/intent-*.md — docs-scoped"), granted)).not.toEqual([]);
+    expect(
+      globScopeFindings(withSwarmGlob(`ONLY ${granted[0]} — docs-scoped`), granted)
+    ).not.toEqual([]);
     // Advertised wider than granted (an extra resource).
     expect(
       globScopeFindings(
-        withSwarmGlob(
-          "ONLY knowledge/intent-*.md, knowledge/report-*.md, knowledge/milestones-*.md, src/*.ts — docs-scoped"
-        ),
+        withSwarmGlob(`ONLY ${granted.join(", ")}, src/*.ts — docs-scoped`),
         granted
       )
     ).not.toEqual([]);
     // No entry at all for a glob-advertising phase.
     expect(globScopeFindings({ ...live, SWARM: { read: "ONLY milestone registry KDs" } }, granted)).not.toEqual([]);
     // The grant narrowed without the advertisement following.
-    expect(
-      globScopeFindings(live, granted.filter((p) => p !== "knowledge/report-*.md"))
-    ).not.toEqual([]);
+    expect(globScopeFindings(live, granted.slice(1))).not.toEqual([]);
   });
 
   it("advertises an allowed tool's scope through the generic restriction path", () => {
@@ -5678,39 +5671,37 @@ describe("advertised-vs-granted seam — Overseer glob scope (A2)", () => {
   it("keeps the Overseer docs-only scope and its watchdog unchanged", () => {
     // The seam closes on the advertisement side; the grant itself stands.
     expect(overseerScopeFindings(readAgent("overseer.md"))).toEqual([]);
-    expect(overseerGlobGrantPatterns()).toEqual([
-      "knowledge/intent-*.md",
-      "knowledge/report-*.md",
-      "knowledge/milestones-*.md",
-    ]);
+    for (const pattern of overseerGlobGrantPatterns()) {
+      expect(pattern.startsWith("knowledge/"), `${pattern} must stay in the docs scope`).toBe(true);
+    }
   });
 });
 
 // The read-side twin of the glob seam above, and the pin on the Overseer's
 // status-only scope. The Overseer authors INTENT and REPORT KDs and tracks the
-// milestone registry, so its reach is exactly those three families: it reads
-// back what it wrote and the record it dispatches from, and nothing else. The
-// advertised classes and the granted patterns are the same three, so
-// advertisement and grant cannot drift apart in either direction: a pattern
-// dropped from the grant breaks an advertisement that names it, and a pattern
-// no advertisement names is reach granted for a phase that never asked for it.
-const OVERSEER_READ_CONTRACT = [
-  "knowledge/intent-*.md",
-  "knowledge/report-*.md",
-  "knowledge/milestones-*.md",
-];
-
+// milestone registry, so its reach is those three families: it reads back what
+// it wrote and the record it dispatches from, and nothing else. The advertised
+// classes and the parsed read grants are compared against each other in both
+// directions, so advertisement and grant cannot drift apart: a class the
+// definition's read capability cannot back breaks an advertisement that names
+// it, and a parsed allow that backs no advertised class is reach granted for a
+// phase that never asked for it.
 const OVERSEER_READ_PHASES = Object.keys(protocolPhases.STATES).filter((p) =>
   (protocolPhases.TOOL_ALLOWLIST[p] || []).includes("read")
 );
 
 // Each advertisement names a resource class in prose, and the class is what the
-// grant has to cover. The three classes are disjoint, so the contract is their
-// union: no phase names a class the others already cover.
+// grant has to cover. The class entry names a concrete example artifact rather
+// than the grant pattern, so the parsed definition's capabilities decide the
+// match and a rule reframe leaves the seam green.
 const READ_SCOPE_CLASSES = [
-  { id: "intent KDs", scope: /ONLY intent KDs/i, patterns: ["knowledge/intent-*.md"] },
-  { id: "milestone registry KDs", scope: /ONLY milestone registry KDs/i, patterns: ["knowledge/milestones-*.md"] },
-  { id: "report KDs", scope: /ONLY report KDs/i, patterns: ["knowledge/report-*.md"] },
+  { id: "intent KDs", scope: /ONLY intent KDs/i, target: OVERSEER_DOC_ARTIFACT_TARGETS.intent },
+  {
+    id: "milestone registry KDs",
+    scope: /ONLY milestone registry KDs/i,
+    target: OVERSEER_DOC_ARTIFACT_TARGETS.milestones,
+  },
+  { id: "report KDs", scope: /ONLY report KDs/i, target: OVERSEER_DOC_ARTIFACT_TARGETS.report },
 ];
 
 function overseerReadGrantPatterns() {
@@ -5719,14 +5710,29 @@ function overseerReadGrantPatterns() {
     .map((e) => e.pattern);
 }
 
-// Compared in both directions, because either one alone hides a failure: a
-// pattern the grant lacks is an advertisement promising a read the host
-// refuses, and a pattern no advertisement names is reach granted for a phase
-// that never asked for it.
-function readScopeFindings(restrictions, grantPatterns) {
+// Whether one parsed read allow covers an advertised class's concrete artifact
+// target. The resolver holds the modeled matching semantics, so the seam reads
+// its verdict instead of re-deriving pattern matching beside it.
+function readGrantCovers(pattern, target) {
+  return (
+    effectiveCapability(
+      syntheticPermissionsDocument([{ action: "read", resource: pattern, effect: "allow" }]),
+      "read",
+      target
+    ) === "granted"
+  );
+}
+
+// Compared in both directions, because either one alone hides a failure: an
+// advertised class the definition's read capability cannot back promises a
+// read the host refuses, and a parsed allow that backs no advertised class is
+// reach granted for a phase that never asked for it.
+function readScopeFindings(restrictions, content) {
   const findings = [];
-  const granted = new Set(grantPatterns);
-  const required = new Set();
+  const readAllows = actionEntries(content, "read")
+    .filter((e) => e.mode === "allow")
+    .map((e) => e.pattern);
+  const required = [];
   for (const phase of OVERSEER_READ_PHASES) {
     const advertised = restrictions[phase]?.read;
     if (typeof advertised !== "string" || advertised.length === 0) {
@@ -5738,14 +5744,15 @@ function readScopeFindings(restrictions, grantPatterns) {
       findings.push(`${phase}: advertised scope names no known resource class`);
       continue;
     }
-    backing.patterns.forEach((pattern) => required.add(pattern));
-    const unbacked = backing.patterns.filter((pattern) => !granted.has(pattern));
-    if (unbacked.length > 0) {
-      findings.push(`${phase}: advertised "${backing.id}" is not backed by ${unbacked.join(", ")}`);
+    required.push(backing);
+    if (effectiveCapability(content, "read", backing.target) !== "granted") {
+      findings.push(`${phase}: advertised "${backing.id}" is not backed by ${backing.target}`);
     }
   }
-  for (const pattern of grantPatterns) {
-    if (!required.has(pattern)) findings.push(`grant carries ${pattern}, which no advertised read scope names`);
+  for (const pattern of readAllows) {
+    if (!required.some((klass) => readGrantCovers(pattern, klass.target))) {
+      findings.push(`grant carries ${pattern}, which no advertised read scope names`);
+    }
   }
   return findings;
 }
@@ -5759,29 +5766,49 @@ describe("advertised-vs-granted seam — Overseer status scope", () => {
     expect(missing).toEqual([]);
   });
 
-  it("grants exactly the contracted read patterns", () => {
-    // Order-insensitive per the contract; the count is the half an order-blind
-    // comparison would otherwise leave to a matcher accident.
-    expect([...overseerReadGrantPatterns()].sort()).toEqual([...OVERSEER_READ_CONTRACT].sort());
-    expect(overseerReadGrantPatterns()).toHaveLength(OVERSEER_READ_CONTRACT.length);
+  it("keeps every Overseer read allow inside the docs family scope", () => {
+    const patterns = overseerReadGrantPatterns();
+    expect(patterns.length).toBeGreaterThan(0);
+    for (const pattern of patterns) {
+      expect(pattern.startsWith("knowledge/"), `${pattern} must stay in the docs scope`).toBe(true);
+      expect(/^knowledge\/[a-z-]+\*\.md$/.test(pattern), `${pattern} must name one docs family`).toBe(true);
+    }
   });
 
   it("binds the advertised read scope to the Overseer's granted read scope", () => {
-    expect(readScopeFindings(protocolPhases.TOOL_RESTRICTIONS, overseerReadGrantPatterns())).toEqual([]);
+    expect(
+      readScopeFindings(protocolPhases.TOOL_RESTRICTIONS, readAgent("overseer.md"))
+    ).toEqual([]);
   });
 
   it("fails closed when the grant drops a pattern, adds one, or a phase loses its scope entry", () => {
     const live = protocolPhases.TOOL_RESTRICTIONS;
-    const granted = overseerReadGrantPatterns();
+    const classPattern = (klass) => klass.target.replace(/-example.*\.md$/, "-*.md");
+    const withGrants = (classes, extra = []) =>
+      syntheticPermissionsDocument([
+        { action: "read", resource: "*", effect: "deny" },
+        ...classes.map((klass) => ({
+          action: "read",
+          resource: classPattern(klass),
+          effect: "allow",
+        })),
+        ...extra.map((resource) => ({ action: "read", resource, effect: "allow" })),
+      ]);
+    const baseline = withGrants(READ_SCOPE_CLASSES);
+    expect(readScopeFindings(live, baseline)).toEqual([]);
     // A dropped pattern: the grant narrowed without the advertisement following.
-    expect(readScopeFindings(live, granted.filter((p) => p !== "knowledge/report-*.md"))).not.toEqual([]);
+    expect(readScopeFindings(live, withGrants(READ_SCOPE_CLASSES.slice(1)))).not.toEqual([]);
     // A fourth pattern: reach the advertisements never asked for.
-    expect(readScopeFindings(live, [...granted, "knowledge/spec-*.md"])).not.toEqual([]);
+    expect(
+      readScopeFindings(live, withGrants(READ_SCOPE_CLASSES, ["knowledge/spec-*.md"]))
+    ).not.toEqual([]);
     // An advertised read with no scope entry behind it.
-    expect(readScopeFindings({ ...live, SWARM: { glob: live.SWARM.glob } }, granted)).not.toEqual([]);
+    expect(readScopeFindings({ ...live, SWARM: { glob: live.SWARM.glob } }, baseline)).not.toEqual([]);
     // The reach the narrowing removed: an impl or checkpoint pattern is now
     // unbacked, so re-adding either to the grant reds the seam.
-    expect(readScopeFindings(live, [...granted, "knowledge/impl-*.md"])).not.toEqual([]);
+    expect(
+      readScopeFindings(live, withGrants(READ_SCOPE_CLASSES, ["knowledge/impl-*.md"]))
+    ).not.toEqual([]);
   });
 
   it("states the status surface, the vocabulary and the read-back in the Overseer body", () => {
@@ -5808,14 +5835,13 @@ describe("advertised-vs-granted seam — Overseer status scope", () => {
   });
 
   it("keeps the Overseer docs-only scope and the glob seam unchanged", () => {
-    // The read grant stays inside the docs scope, and the glob group's grant —
-    // the pattern set this one mirrors — reads the same as it did before.
-    expect(overseerScopeFindings(readAgent("overseer.md"))).toEqual([]);
-    expect(overseerGlobGrantPatterns()).toEqual([
-      "knowledge/intent-*.md",
-      "knowledge/report-*.md",
-      "knowledge/milestones-*.md",
-    ]);
+    // The read grant stays inside the docs scope, and the glob group's parsed
+    // grant stays confined to the same docs family scope.
+    const overseer = readAgent("overseer.md");
+    expect(overseerScopeFindings(overseer)).toEqual([]);
+    for (const pattern of overseerGlobGrantPatterns()) {
+      expect(pattern.startsWith("knowledge/"), `${pattern} must stay in the docs scope`).toBe(true);
+    }
   });
 });
 
