@@ -9130,10 +9130,7 @@ function permissionModelSectionFindings(content) {
 function permissionModelGrantFindings(read = readAgent) {
   const findings = [];
   for (const role of PERMISSION_MODEL_GRANTED_ROLES) {
-    const grants = actionEntries(read(role), "skill")
-      .filter((entry) => entry.mode === "allow")
-      .map((entry) => entry.pattern);
-    if (!grants.includes(PERMISSION_MODEL_SKILL)) {
+    if (effectiveCapability(read(role), "skill", PERMISSION_MODEL_SKILL) !== "granted") {
       findings.push(`${role} carries no skill grant for ${PERMISSION_MODEL_SKILL}`);
     }
   }
@@ -9183,16 +9180,31 @@ describe("permission model home and role grants", () => {
   });
 
   it("reds a role whose grant for the skill is dropped", () => {
+    // Mutation fixtures are synthetic definitions: one role shape grants skill
+    // broadly, the other denies it by default and relies on an explicit allow.
+    // Removing a redundant explicit allow from the blanket shape stays granted,
+    // while a definition with no skill capability blocks in either finding.
+    const blanketWithRedundant = syntheticPermissionsDocument([
+      { action: "skill", resource: "*", effect: "allow" },
+      { action: "skill", resource: PERMISSION_MODEL_SKILL, effect: "allow" },
+    ]);
+    const blanketWithoutRedundant = syntheticPermissionsDocument([
+      { action: "skill", resource: "*", effect: "allow" },
+    ]);
+    const denyByDefaultDropped = syntheticPermissionsDocument([
+      { action: "skill", resource: "*", effect: "deny" },
+    ]);
+    const blanketDropped = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "allow" },
+    ]);
+    expect(effectiveCapability(blanketWithRedundant, "skill", PERMISSION_MODEL_SKILL)).toBe("granted");
+    expect(effectiveCapability(blanketWithoutRedundant, "skill", PERMISSION_MODEL_SKILL)).toBe("granted");
+    expect(effectiveCapability(denyByDefaultDropped, "skill", PERMISSION_MODEL_SKILL)).toBe("blocked");
+    expect(effectiveCapability(blanketDropped, "skill", PERMISSION_MODEL_SKILL)).toBe("blocked");
     for (const role of PERMISSION_MODEL_GRANTED_ROLES) {
-      const content = readAgent(role);
-      const stripped = content.replace(
-        /  - action: skill\n\s*resource: "permission-model"\n\s*effect: allow\n/,
-        ""
-      );
-      expect(stripped, `${role} must carry the grant to strip`).not.toBe(content);
-      expect(permissionModelGrantFindings((file) => (file === role ? stripped : readAgent(file)))).toEqual([
-        `${role} carries no skill grant for ${PERMISSION_MODEL_SKILL}`,
-      ]);
+      expect(
+        permissionModelGrantFindings((file) => (file === role ? denyByDefaultDropped : readAgent(file)))
+      ).toEqual([`${role} carries no skill grant for ${PERMISSION_MODEL_SKILL}`]);
     }
   });
 
