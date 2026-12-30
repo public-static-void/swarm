@@ -10,14 +10,30 @@ acceptance and is carried as the follow-up below.
 
 | Class | Scope |
 | --- | --- |
-| 1 | Other literal grant-block pins in `tests/config-guard.test.js` — guards that build, strip, or regex-match an exact YAML rule block against a role file (baseline anchors `:1158-1174`, `:1694-1705`, `:1742-1855`, `:4409`, `:8825-8837`; e.g. `ISSUE_READ_ALLOW`, `expect(readAgent("artisan.md")).toContain("- action: memory_note")`). |
-| 2 | Source-substring pins — assertions over plugin source text (baseline anchors `:2442`, `:4940-4947`; e.g. `gateSource.toContain("function checkAllMilestonesCheckedOff")`, `TRANSPORT_TOOLS`/`admitTool` substrings). Behavior tests under `tests/plugins/**` cover the same paths. |
-| 3 | Prose-fact tables and remaining prose pins — ~284 `.toContain`/`.toMatch` occurrences across ~90 describes in `tests/config-guard.test.js`, including `EVIDENCE_SHAPE_FACTS`, `DURABLE_SUBSTITUTE_FACTS`, `DEFERRAL_PROVENANCE_FACTS`, `PIN_SHAPE_FACTS`, `AMEND_REPLACE_FACTS`, `ARTIFACT_IDENTITY_FACTS`, `CONTINUITY_CARRIER_FACTS`, `KD_SYSTEM_LOAD_SENTENCE`/`CONTINUITY_CARRIER_SENTENCE`, `TURN_CRITERIA`, `STORE_ROUTING_GROUND_RULE_FACTS`, `GUARDED_SURFACE_FACTS`. |
+| 1 | Literal grant-block pins outside the permission guards the role-read-scope repair converted — guards that build, strip, or regex-match an exact YAML rule block against a role file (e.g. the permission-table key-shape fixtures in `agent metadata block purity` that regex-match the artisan blanket read allow, the pinned `ANALYZER_INTROSPECTION_COMMANDS` introspection class, and `expect(readAgent("artisan.md")).toContain("- action: memory_note")` in `short-term memory bare channel`). |
+| 2 | Source-substring pins — assertions over plugin source text (e.g. the `TOOL_RESTRICTIONS[phaseName]?.[toolID]` and `phase restriction: ${restriction}` pins in `advertised-vs-granted seam — Overseer glob scope`, and the `checkAllMilestonesCheckedOff` / `TRANSPORT_TOOLS` / `admitTool` pins). Behavior tests under `tests/plugins/**` cover the same paths. |
+| 3 | Prose-fact tables and remaining prose pins — the `.toContain`/`.toMatch` occurrences across describes in `tests/config-guard.test.js`, including `EVIDENCE_SHAPE_FACTS`, `DURABLE_SUBSTITUTE_FACTS`, `DEFERRAL_PROVENANCE_FACTS`, `PIN_SHAPE_FACTS`, `AMEND_REPLACE_FACTS`, `ARTIFACT_IDENTITY_FACTS`, `CONTINUITY_CARRIER_FACTS`, `KD_SYSTEM_LOAD_SENTENCE`/`CONTINUITY_CARRIER_SENTENCE`, `TURN_CRITERIA`, `STORE_ROUTING_GROUND_RULE_FACTS`, `GUARDED_SURFACE_FACTS`. |
 | 4 | Duplicate `permissionRules` parser and shared-helper hoist — `permissionRules` is duplicated in `tests/config-guard.test.js` and `tests/plugins/knowledge-gate/index.test.js`; hoisting both copies to one shared test helper is deferred. |
 
-Baseline anchors are line coordinates from before the role-read-scope repair in
-`tests/config-guard.test.js`; they shift with any edit above them, so locate a
-site by name and surrounding content.
+Sites are named by description rather than by line coordinate: a coordinate
+shifts with any edit above it, so a reader locates a site by its describe name
+and surrounding content.
+
+## Sites left unmigrated by the role-read-scope repair
+
+The role-read-scope repair converted the permission guards in
+`tests/config-guard.test.js` to derived capabilities and scoping invariants.
+These duplicated sites were deliberately left in place:
+
+- **Cross-file role-grant duplicate in `tests/plugins/knowledge-gate/index.test.js`** — `describe("tool-exclusivity permission denials")`: `hasRule` assertions over the Habit Builder's issue-store read allow, memory-store read deny, issue-store edit deny and `issue_read` allow, and the Scribe's memory-store read allow and edit deny. Outside the repair's scope (which covers `tests/config-guard.test.js`).
+- **Pinned permission-model facts and README statement in `permission model home and role grants`** — the `PERMISSION_MODEL_SECTIONS` section facts (with the hollow-to-red proof), the README statement pins, the skill-name shape match, and the loop-home term sweep. Kept because the existing pinned facts remain required and no new prose pin is added.
+- **Pinned introspection class in `analyzer read-only introspection class (swarm/60)`** — the `ANALYZER_INTROSPECTION_COMMANDS` grant pattern and the role-instruction class-rule prose pins.
+- **Gate-verification prose labels in `harmless version-probe class`** — the Artisan gate-verification rule labels and the re-run phrasing.
+- **README boundary sentence in `working-directory boundary (no external literals)`** — the stated boundary remedy sentence.
+- **Generic restriction-path source pins in `advertised-vs-granted seam — Overseer glob scope (A2)`** — the gate source-substring assertions over the generic `TOOL_RESTRICTIONS` lookup; the scope findings themselves are derived from the parsed definition and the advertisement.
+- **Overseer body prose pins in `advertised-vs-granted seam — Overseer status scope`** — the status-surface statement, status vocabulary nouns, read-back phrasing, and body absence sweep.
+- **Memory-channel literal pins in `short-term memory bare channel`** — the `artisan.md` `- action: memory_note` pin and the knowledge-gate `Callable as memory_note, or through Code Mode as tools.memory_note.` sentence with its occurrence count.
+- **Permission-table key-shape fixtures in `agent metadata block purity`** — regexes matching the artisan blanket read-allow block to drop or extend one key.
 
 ## Follow-up
 
