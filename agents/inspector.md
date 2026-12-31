@@ -10,12 +10,6 @@ permissions:
   - action: read
     resource: "*"
     effect: allow
-  - action: read
-    resource: ".github/workflows/*.yml"
-    effect: allow
-  - action: read
-    resource: ".github/workflows/*.yaml"
-    effect: allow
   - action: edit
     resource: "*"
     effect: deny
