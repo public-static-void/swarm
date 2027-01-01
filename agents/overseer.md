@@ -64,9 +64,6 @@ permissions:
   - action: skill
     resource: "escalation-protocol"
     effect: allow
-  - action: skill
-    resource: "permission-model"
-    effect: allow
   - action: lsp
     resource: "*"
     effect: deny

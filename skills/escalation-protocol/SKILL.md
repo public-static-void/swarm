@@ -52,6 +52,16 @@ An agent MUST escalate when any of these conditions apply:
 
 A shell-denial escalation under trigger #1 is well-formed when it carries a log of distinct alternatives already tried with observed outcomes; escalation after a single or small number of denied attempts carrying no such log is malformed. Guardrail: reaching an allowed outcome through a dedicated tool instead of shell counts as legitimate fallback; evading a by-design scope wall counts as bypass — e.g. routing read/write work through subagents to evade scope limits — and fails review.
 
+### Denial-Handling Steps
+
+Any role that meets a missing allowance follows the same steps, whatever stack is in hand:
+
+1. **Read the denial.** The refusal names the denied tool, segment or path and lists the variants the role does hold. Isolate the scoped segment and re-run each segment as its own call.
+2. **Reach for a dedicated tool.** Where a dedicated tool covers the same need — the search tool beside a shell search, the read tool beside a shell read — that fallback is legitimate: it reaches an allowed outcome through a route the role holds. Routing the same read or write through a subagent to reach past a scope is bypass and fails review.
+3. **Record the friction.** In the KD the role is writing, enter the gap as a process-friction row: the work the role's definition asked for, the refusal text, every alternative tried with its observed allow or deny outcome, and the narrowest allowance that would settle it.
+4. **Carry the task forward.** Continue through the routes the role holds and name the missing capability in the KD. A blocked step is recorded rather than hidden.
+5. **Escalate when the gap stops the work.** Send the escalation with its attempt log: each alternative tried, with the allow or deny outcome observed for it. A request arriving with its attempts and its narrowest ask is the evidence a permit-or-deny decision reads next lifecycle.
+
 ## Blocked Path Procedure
 
 When information is blocked by permission rules:

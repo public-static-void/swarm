@@ -48,9 +48,13 @@ The swarm divides the work of a software lifecycle into focused roles. Each resp
 
 ## Permissions Are Limited by Design
 
-Permissions are limited by design. Only the Overseer and the Artisan hold the `subagent` tool — delegation is a fixed lifecycle channel, not a general capability. When a denial blocks a task, the affected agent stops, documents the gap, and escalates to the Overseer, who re-dispatches the correct owner. Permissions are the enforcement of the division of labor, not a gap to be widened: keeping permissions tight is what makes the architecture verifiable.
+Permissions are limited by design. The harness admits every tool call through a whitelist that opens in deny: a capability exists only where a grant names it. A whitelist cannot be exhaustive in advance, so it grows one justified entry at a time, and a new allowance names the smallest prefix, path or tool set that covers the need.
 
-The permission model itself — the whitelist, the loop that settles a missing allowance, role grants against lifecycle lists, and how a denial reads — has one home: the [`permission-model` skill](skills/permission-model/SKILL.md).
+A missing allowance settles through one loop. The agent whose role definition asks for a capability the whitelist lacks records the gap as process friction in the KD it is writing; the friction entry is collected into an issue carrying its recommendation and provenance; the open issue reaches the next lifecycle's intent; and that lifecycle settles it — **permit**, by adding the narrowest allowance that covers the need, or **deny**, with the reason recorded. The loop is the design rather than a failure of it: an entry arriving through these steps carries the role, the need and the evidence a grant decision reads, so the whitelist stays tight while it grows.
+
+Two mechanisms decide what an agent may do, and they differ in reach and in lifetime. **Role grants** live in the entitlement block of a role definition's frontmatter and are the sole source of permission truth: they decide which tools, paths and command prefixes the role holds in every project it runs in. **Lifecycle lists** live in a phase's allow and deny lists: they decide which of the role's tools are live in the current phase and what a guarded operation may touch, phase by phase. Neither is derived from the other.
+
+Only the Overseer and the Artisan hold the `subagent` tool — delegation is a fixed lifecycle channel, not a general capability. When a denial blocks a task, the affected agent stops, documents the gap, and escalates to the Overseer, who re-dispatches the correct owner. Permissions are the enforcement of the division of labor, not a gap to be widened: keeping permissions tight is what makes the architecture verifiable.
 
 ## Plugins Enforce the Architecture Structurally
 

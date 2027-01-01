@@ -27,7 +27,7 @@ Tests verify behavior — what the code does — rather than the wording of rule
 Classify every assertion by its subject before choosing its shape:
 
 - Executable behavior — a function, parser, renderer, or lint rule: assert its returned value, rendered output, or emitted finding.
-- Config data — a role definition's metadata, a manifest, or an ignore file: parse it to a data model and assert the parsed structure or the capability derived from it, never the raw layout, quoting, or rule order. Permission guards follow the single-source contract stated in the `permission-model` skill.
+- Config data — a role definition's metadata, a manifest, or an ignore file: parse it to a data model and assert the parsed structure or the capability derived from it, never the raw layout, quoting, or rule order. Permission guards follow the single-source contract stated in the ground rules.
 - Instruction prose — a rule, skill, or guidance sentence: assert it only through an executable consumer that reads the text; absent such a consumer, the sentence itself is not a behavioral assertion.
 
 Every assertion passes two decisive tests: a reframe that preserves the semantic contract — formatting, quoting, indentation, rule order, or sentence wording — leaves the test green, and a change to the contract turns it red.

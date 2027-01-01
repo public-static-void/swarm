@@ -82,9 +82,6 @@ permissions:
   - action: skill
     resource: "*"
     effect: allow
-  - action: skill
-    resource: "permission-model"
-    effect: allow
   - action: lsp
     resource: "*"
     effect: deny
