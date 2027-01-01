@@ -728,6 +728,10 @@ Proposed resolution: Review Committer logs, fix workspace state, or adjust permi
 - Every file you write must be complete and functional
 - Prefer `edit` and `read` tools over bash for file operations
 
+## Scratch Self-Cleanup
+
+Scratch lives in the workspace-relative `.swarm/tmp/` directory. Remove the residue your work leaves there after use through the role's scoped removal grant (`rm .swarm/tmp/*`), so the directory outlives the scratch it held.
+
 ## Context Marker
 
 ⚒

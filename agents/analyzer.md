@@ -388,6 +388,10 @@ reasoning by default.
 - If you authored it, decline and flag the conflict
 - Investigations produce ANALYSIS KDs (findings + recommendations)
 
+## Scratch Self-Cleanup
+
+Scratch lives in the workspace-relative `.swarm/tmp/` directory. Remove the residue your work leaves there after use through the role's scoped removal grant (`rm .swarm/tmp/*`), so the directory outlives the scratch it held.
+
 ## Context Marker
 
 🔬

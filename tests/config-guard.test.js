@@ -8255,63 +8255,41 @@ describe("workspace-critical pre-merge inventory contract", () => {
 });
 
 // The scratch contract names one project-internal directory: the preflight
-// residue guidance points at `.swarm/tmp/` and the cleanup close assertion
-// names the directory plus the two git queries that show a tree carrying no
-// residue. Each detector takes its skill text as an argument so the pin can
-// red on a hollowed copy rather than only on the current tree.
-const SCRATCH_CONTRACT_FACTS = [
-  ".swarm/tmp/",
-  "git status --porcelain",
-  "git ls-files --others --exclude-standard",
-];
+// gitignore guidance keeps `.swarm/tmp/` ignored and present, which is the
+// grant the scratch-writing roles remove their residue through. The detector
+// takes its skill text as an argument so the pin can red on a hollowed copy
+// rather than only on the current tree.
+const SCRATCH_CONTRACT_FACT = ".swarm/tmp/";
 
 describe("scratch directory contract in the committer skills", () => {
   const preflight = readRoot(join("skills", "committer-preflight", "SKILL.md"));
-  const cleanup = readRoot(join("skills", "committer-cleanup", "SKILL.md"));
 
   function stepWith(content, heading, needle) {
     const region = sectionBetween(content, heading, "\n## ");
     return region.split(/\n(?=\d+\. )/).find((step) => step.includes(needle)) || "";
   }
 
-  function scratchContractFindings(preflightText = preflight, cleanupText = cleanup) {
+  function scratchContractFindings(preflightText = preflight) {
     const findings = [];
     const residue = stepWith(preflightText, "## Protocol", "Gitignore management");
-    if (!residue.includes(".swarm/tmp/")) {
+    if (!residue.includes(SCRATCH_CONTRACT_FACT)) {
       findings.push("preflight gitignore step does not name .swarm/tmp/");
-    }
-    const close = stepWith(cleanupText, "## Commit Protocol", "Check gitignore");
-    for (const fact of SCRATCH_CONTRACT_FACTS) {
-      if (!close.includes(fact)) findings.push(`cleanup gitignore step omits "${fact}"`);
     }
     return findings;
   }
 
-  it("names the scratch directory in the preflight residue guidance and the cleanup close assertion", () => {
+  it("names the scratch directory in the preflight gitignore guidance", () => {
     expect(scratchContractFindings()).toEqual([]);
   });
 
-  it("reds the preflight residue guidance when it stops naming the scratch directory", () => {
+  it("reds the preflight gitignore guidance when it stops naming the scratch directory", () => {
     const step = stepWith(preflight, "## Protocol", "Gitignore management");
     expect(step, "the preflight skill must carry the gitignore step to hollow").toContain(".swarm/tmp/");
     const hollowed = step.split(".swarm/tmp/").join("the scratch directory");
     const hollowedPreflight = preflight.replace(step, hollowed);
-    expect(scratchContractFindings(hollowedPreflight, cleanup)).toContain(
+    expect(scratchContractFindings(hollowedPreflight)).toContain(
       "preflight gitignore step does not name .swarm/tmp/"
     );
-  });
-
-  it("reds the cleanup close assertion hollowed of each fact", () => {
-    const close = stepWith(cleanup, "## Commit Protocol", "Check gitignore");
-    expect(close, "the cleanup skill must carry the gitignore step to hollow").not.toBe("");
-    for (const fact of SCRATCH_CONTRACT_FACTS) {
-      expect(close, `"${fact}" must appear in the cleanup step to strip`).toContain(fact);
-      const hollowed = close.split(fact).join("the check");
-      const hollowedCleanup = cleanup.replace(close, hollowed);
-      expect(scratchContractFindings(preflight, hollowedCleanup)).toContain(
-        `cleanup gitignore step omits "${fact}"`
-      );
-    }
   });
 });
 

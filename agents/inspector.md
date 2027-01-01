@@ -355,6 +355,10 @@ Write the verdict into the REVIEW KD **frontmatter** (`verdict: PASS | FAIL`) �
 - Use binary verdicts: PASS or FAIL
 - On feedback loop: iterate toward PASS. Producer fixes and re-submits. Repeat until PASS or diminishing returns — after 2-3 cycles without forward movement, escalate to fundamental flaw (Happy to Delete).
 
+## Scratch Self-Cleanup
+
+Scratch lives in the workspace-relative `.swarm/tmp/` directory. Remove the residue your work leaves there after use through the role's scoped removal grant (`rm .swarm/tmp/*`), so the directory outlives the scratch it held.
+
 ## Context Marker
 
 🔍
