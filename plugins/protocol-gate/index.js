@@ -587,6 +587,39 @@ function cleanupLifecycleKDs(sessionID, generation = 0) {
   return stale.length;
 }
 
+// Removes the children of the workspace scratch directory at lifecycle end so a
+// finished lifecycle leaves no scratch residue behind. The workspace root is the
+// parent of the knowledge dir — the same seam every lifecycle-end cleanup
+// resolves through — so the target stays workspace-relative and no path outside
+// the project is reachable. Children only: the `.swarm/tmp/` directory itself
+// survives because `skills/committer-preflight/SKILL.md` checks that it exists,
+// and deleting it would hand the next lifecycle a missing scratch surface.
+// A missing directory returns 0 rather than throwing, and every removal failure
+// is logged through debug so the REPORT phase reset never blocks on cleanup.
+// Returns the count of removed children.
+function cleanupScratchDir(sessionID) {
+  const workspaceRoot = dirname(getKnowledgeDir(sessionID));
+  const target = join(workspaceRoot, ".swarm", "tmp");
+  let entries = [];
+  try {
+    entries = readdirSync(target);
+  } catch (e) {
+    debug(`cleanupScratchDir: scratch dir not found for session ${sessionID} — nothing to clean`);
+    return 0;
+  }
+  let removed = 0;
+  for (const entry of entries) {
+    try {
+      rmSync(join(target, entry), { recursive: true, force: true });
+      removed += 1;
+    } catch (e) {
+      debug(`cleanupScratchDir: failed to remove ${entry}: ${e.message}`);
+    }
+  }
+  debug(`Cleanup of ${removed} scratch entries for session ${sessionID}`);
+  return removed;
+}
+
 // Parses a single phase reference (number 1-12 or case-insensitive phase name)
 // into a phase number. Returns null when the reference is not a valid phase.
 function parseSinglePhaseArg(arg) {
@@ -6472,6 +6505,12 @@ async function protocolGateServer(input, options) {
           } catch (e) {
             debug(`cleanupLifecycleKDs error for session ${sessionID}: ${e.message}`);
           }
+          // Scratch residue of the ending lifecycle goes with its KDs.
+          try {
+            cleanupScratchDir(sessionID);
+          } catch (e) {
+            debug(`cleanupScratchDir error for session ${sessionID}: ${e.message}`);
+          }
           phase = STATES.INTENT;
           phaseName = getPhaseName(phase);
         }
@@ -6660,6 +6699,12 @@ async function protocolGateServer(input, options) {
             cleanupLifecycleKDs(sessionID, currentGen);
           } catch (e) {
             debug(`cleanupLifecycleKDs error for session ${sessionID}: ${e.message}`);
+          }
+          // Scratch residue of the ending lifecycle goes with its KDs.
+          try {
+            cleanupScratchDir(sessionID);
+          } catch (e) {
+            debug(`cleanupScratchDir error for session ${sessionID}: ${e.message}`);
           }
           phase = STATES.INTENT;
           phaseName = getPhaseName(phase);
@@ -7337,6 +7382,7 @@ if (!(await advanceFromDiskEvidence(sessionID))) {
       // a zero count regardless of prior hook calls in the same process.
       resetLogCollapse,
       cleanupLifecycleKDs,
+      cleanupScratchDir,
       preCleanupHook,
       extractCorrectionSections,
       extractMilestoneIdFromPrompt,
