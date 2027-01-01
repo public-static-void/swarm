@@ -1305,6 +1305,106 @@ superseded_by: null
     }
   });
 
+  // Lifecycle-end scratch cleanup reaches a workspace directory, so every case
+  // here builds its own workspace: a temp root carrying both the `knowledge/`
+  // dir and the `.swarm/tmp/` scratch surface, with the knowledge-dir seam
+  // pointed at the former for the duration of the test. The cleanup resolves the
+  // workspace as the knowledge dir's parent, so owning both keeps the real
+  // workspace out of reach.
+  describe("lifecycle-end scratch cleanup", () => {
+    function scratchWorkspace(name) {
+      const root = mkdtempSync(join(tmpdir(), `pg-scratch-${name}-`));
+      return { root, scratchDir: join(root, ".swarm", "tmp") };
+    }
+
+    async function inWorkspace(ws, fn) {
+      const keepKnowledge = process.env.PROTOCOL_GATE_KNOWLEDGE_DIR;
+      const keepShared = process.env.KNOWLEDGE_GATE_PROJECT_ROOT;
+      process.env.PROTOCOL_GATE_KNOWLEDGE_DIR = join(ws.root, "knowledge");
+      delete process.env.KNOWLEDGE_GATE_PROJECT_ROOT;
+      try {
+        await fn();
+      } finally {
+        if (keepKnowledge === undefined) delete process.env.PROTOCOL_GATE_KNOWLEDGE_DIR;
+        else process.env.PROTOCOL_GATE_KNOWLEDGE_DIR = keepKnowledge;
+        if (keepShared === undefined) delete process.env.KNOWLEDGE_GATE_PROJECT_ROOT;
+        else process.env.KNOWLEDGE_GATE_PROJECT_ROOT = keepShared;
+        rmSync(ws.root, { recursive: true, force: true });
+      }
+    }
+
+    it("removes every child of the workspace scratch directory and keeps the directory itself", async () => {
+      const ws = scratchWorkspace("children");
+      mkdirSync(join(ws.scratchDir, "nested", "deeper"), { recursive: true });
+      writeFileSync(join(ws.scratchDir, "audit.json"), "{}");
+      writeFileSync(join(ws.scratchDir, "report.txt"), "scratch");
+      writeFileSync(join(ws.scratchDir, "nested", "deeper", "note.json"), "{}");
+
+      await inWorkspace(ws, () => {
+        const removed = hooks.cleanupScratchDir(sid("scratch-children"));
+
+        expect(removed).toBe(3);
+        expect(readdirSync(ws.scratchDir)).toEqual([]);
+        expect(statSync(ws.scratchDir).isDirectory()).toBe(true);
+      });
+    });
+
+    it("leaves sibling files and other project directories untouched", async () => {
+      const ws = scratchWorkspace("siblings");
+      mkdirSync(ws.scratchDir, { recursive: true });
+      mkdirSync(join(ws.root, "src"), { recursive: true });
+      mkdirSync(join(ws.root, "knowledge"), { recursive: true });
+      writeFileSync(join(ws.scratchDir, "scratch.json"), "{}");
+      writeFileSync(join(ws.root, "README.md"), "workspace root file");
+      writeFileSync(join(ws.root, ".swarm", "state.json"), "sibling of the scratch directory");
+      writeFileSync(join(ws.root, "src", "app.js"), "// source");
+      writeFileSync(join(ws.root, "knowledge", "intent-a.md"), "kd");
+
+      await inWorkspace(ws, () => {
+        hooks.cleanupScratchDir(sid("scratch-siblings"));
+
+        expect(readdirSync(ws.scratchDir)).toEqual([]);
+        expect(existsSync(join(ws.root, "README.md"))).toBe(true);
+        expect(existsSync(join(ws.root, ".swarm", "state.json"))).toBe(true);
+        expect(existsSync(join(ws.root, "src", "app.js"))).toBe(true);
+        expect(existsSync(join(ws.root, "knowledge", "intent-a.md"))).toBe(true);
+      });
+    });
+
+    it("is a silent no-op on a missing scratch directory", async () => {
+      const ws = scratchWorkspace("missing");
+
+      await inWorkspace(ws, () => {
+        expect(hooks.cleanupScratchDir(sid("scratch-missing"))).toBe(0);
+        // Nothing to clean is not a reason to create the scratch surface.
+        expect(existsSync(ws.scratchDir)).toBe(false);
+      });
+    });
+
+    it("clears the workspace scratch directory at lifecycle end on a REPORT write and a REPORT edit", async () => {
+      for (const tool of ["write", "edit"]) {
+        const ws = scratchWorkspace(`report-${tool}`);
+        mkdirSync(ws.scratchDir, { recursive: true });
+        writeFileSync(join(ws.scratchDir, "audit-leftover.json"), "{}");
+        const s = sid(`scratch-report-${tool}`);
+        await initOverseer(s);
+        hooks.sessionPhaseMap.set(s, hooks.STATES.REPORT);
+        hooks.sessionPhaseMap.set(`${s}:sid`, s);
+        hooks.sessionPhaseMap.set(`${s}:gen`, 0);
+
+        await inWorkspace(ws, async () => {
+          await hooks["tool.execute.before"](
+            { tool, sessionID: s, callID: "c1" },
+            { args: { filePath: `knowledge/report-final-${s}.md`, content: "report" } }
+          );
+
+          expect(readdirSync(ws.scratchDir)).toEqual([]);
+          expect(existsSync(ws.scratchDir)).toBe(true);
+        });
+      }
+    });
+  });
+
   it("preCleanupHook archives correction sections from ending-generation KDs before cleanup", () => {
     const s = sid("precleanup-archive");
     const specContent = `---
