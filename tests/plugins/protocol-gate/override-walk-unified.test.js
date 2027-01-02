@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, wri
 import { tmpdir } from "os";
 import { join } from "path";
 import pluginModule from "../../../plugins/protocol-gate/index.js";
-import { createWalkHarness, FRESH_MARGIN_MS, implKDContent, stampFresh } from "./walk-unification-fixture.js";
+import { completeKDContent, createWalkHarness, FRESH_MARGIN_MS, implKDContent, stampFresh } from "./walk-unification-fixture.js";
 
 // Observability of the control gates: the dispatch refusal names the phase the
 // lifecycle is actually in, and every walk mutation that exists today leaves an
@@ -68,7 +68,7 @@ describe("Protocol-Gate override walk observability", () => {
     hooks = await pluginModule.server({}, {});
   });
 
-  function createKD(filename, content = "test content") {
+  function createKD(filename, content = completeKDContent()) {
     writeFileSync(join(knowledgeDir, filename), content);
   }
 
@@ -79,7 +79,7 @@ describe("Protocol-Gate override walk observability", () => {
   // recover the ordering. This inline harness keeps its own constructors
   // because it predates the shared one; the stamp itself is shared, never
   // re-implemented per site.
-  function createFreshKD(filename, content = "test content") {
+  function createFreshKD(filename, content = completeKDContent()) {
     createKD(filename, content);
     stampFresh(join(knowledgeDir, filename));
   }
@@ -488,7 +488,7 @@ describe("Protocol-Gate override walk unification", () => {
     h.hooks.sessionPhaseMap.set(r, h.hooks.STATES.EVOLVE);
     h.hooks.sessionPhaseMap.set(`${r}:sid`, r);
     await h.commit(r, "{10,11,12}");
-    h.createFreshKD(`process-prov-${r}.md`, "process evidence");
+    h.createFreshKD(`process-prov-${r}.md`, completeKDContent("process evidence"));
     await h.tick(r, "prov-complete-1");
     expect(h.hooks.sessionPhaseMap.get(r)).toBe(h.hooks.STATES.CLEANUP);
     h.clearLog();
@@ -526,6 +526,85 @@ describe("Protocol-Gate override walk unification", () => {
     expect(terminal[0].fields.evidenceMtime).toBe(String(explorationMtime));
     expect(terminal[0].fields.anchor).toBe(String(terminalSince));
     expectSingleTokens(terminal[0].fields, "terminal complete record");
+  });
+
+  it("the four /phase commit-path walk records carry mechanism, evidence, evidenceMtime and anchor", async () => {
+    const expectCommitProvenance = (fields, label) => {
+      for (const key of ["mechanism", "evidence", "evidenceMtime", "anchor"]) {
+        expect(fields[key], `${label}: ${key} is missing from the record`).toBeTypeOf("string");
+        expect(fields[key], `${label}: ${key}=${fields[key]} is not a single log token`).toMatch(/^\S+$/);
+      }
+      expect(fields.mechanism, `${label}: a /phase commit record names the evidence mechanism`).toBe("phase-override");
+      expect(fields.evidence, `${label}: a /phase commit record names an evidence file it did not read`).toBe("none");
+      expect(fields.evidenceMtime, `${label}: a /phase commit record names an evidence mtime it did not read`).toBe("none");
+    };
+    const commitRecords = (token, s) => h.records(token).map(h.parseRecord).filter((r) => r.fields.session === s);
+
+    // (a) the wedged-queue rollback clear: the head earned no fresh evidence
+    // and the pre-walk safe point is restored. The anchor is the walk `since`
+    // the stall predicate compared.
+    const w = await swarmSession("prov-commit-wedged");
+    await h.commit(w, "{3,4,5}");
+    const wedgedSince = h.marker(w).since;
+    await h.tick(w, "prov-commit-wedged-1");
+    h.clearLog();
+    const wedgedOut = await h.commit(w, "clear");
+    expect(wedgedOut.wedgeError, "the stalled queue was not reported wedged").toMatchObject({ hop: h.hooks.STATES.EXPLORE, since: wedgedSince });
+    const wedgedCleared = commitRecords("WALK_CLEARED", w);
+    expect(wedgedCleared, "no always-on WALK_CLEARED record for the wedged-queue rollback").toHaveLength(1);
+    expect(wedgedCleared[0].fields).toMatchObject({ reason: "explicit", from: "3", to: "7", queue: "[3,4,5]" });
+    expectCommitProvenance(wedgedCleared[0].fields, "wedged-queue rollback");
+    expect(wedgedCleared[0].fields.anchor, "the rollback dropped the cleared queue's anchor").toBe(String(wedgedSince));
+
+    // (b) the explicit clear of a healthy walk: the marker is dropped in place.
+    const e = await swarmSession("prov-commit-explicit");
+    await h.commit(e, "{3,5}");
+    const explicitSince = h.marker(e).since;
+    h.createFreshKD(`exploration-prov-${e}.md`);
+    await h.tick(e, "prov-commit-explicit-hop");
+    expect(h.hooks.sessionPhaseMap.get(e)).toBe(h.hooks.STATES.ALIGN);
+    h.clearLog();
+    const explicitOut = await h.commit(e, "clear");
+    expect(explicitOut.wedgeError, "a healthy queue was reported wedged").toBeUndefined();
+    const explicitCleared = commitRecords("WALK_CLEARED", e);
+    expect(explicitCleared, "no always-on WALK_CLEARED record for the explicit clear").toHaveLength(1);
+    expect(explicitCleared[0].fields).toMatchObject({ reason: "explicit", from: "5", to: "5", queue: "[5]" });
+    expectCommitProvenance(explicitCleared[0].fields, "explicit clear");
+    expect(explicitCleared[0].fields.anchor, "the explicit clear dropped the cleared queue's anchor").toBe(String(explicitSince));
+
+    // (c) a new /phase replacing a live marker clears the prior walk first.
+    const r = await swarmSession("prov-commit-replaced");
+    await h.commit(r, "{3,5}");
+    const replacedSince = h.marker(r).since;
+    h.clearLog();
+    const replacedOut = await h.commit(r, "SWARM");
+    expect(replacedOut.phaseError, "the replacing /phase commit was rejected").toBeUndefined();
+    expect(h.hooks.sessionPhaseMap.get(r), "the replacing /phase commit did not land").toBe(h.hooks.STATES.SWARM);
+    const replacedCleared = commitRecords("WALK_CLEARED", r);
+    expect(replacedCleared, "no always-on WALK_CLEARED record for the replaced walk").toHaveLength(1);
+    expect(replacedCleared[0].fields).toMatchObject({ reason: "replaced", from: "3", to: "7", queue: "[3,5]" });
+    expectCommitProvenance(replacedCleared[0].fields, "replaced walk");
+    expect(replacedCleared[0].fields.anchor, "the replaced walk dropped its anchor").toBe(String(replacedSince));
+
+    // (d) a /phase commit whose target is REPORT ends the walk on arrival; the
+    // anchor is the commit's own `since`.
+    const t = "prov-commit-report";
+    await h.initOverseer(t);
+    h.hooks.sessionPhaseMap.set(t, h.hooks.STATES.EVOLVE);
+    h.hooks.sessionPhaseMap.set(`${t}:sid`, t);
+    h.clearLog();
+    const before = Date.now();
+    await h.commit(t, "REPORT");
+    const after = Date.now();
+    expect(h.hooks.sessionPhaseMap.get(t)).toBe(h.hooks.STATES.REPORT);
+    const completed = commitRecords("WALK_COMPLETE", t);
+    expect(completed, "no always-on WALK_COMPLETE record for the /phase-to-REPORT commit").toHaveLength(1);
+    expect(completed[0].fields).toMatchObject({ terminal: "REPORT", kind: "pin" });
+    expectCommitProvenance(completed[0].fields, "/phase-to-REPORT commit");
+    const commitAnchor = Number(completed[0].fields.anchor);
+    expect(Number.isInteger(commitAnchor), "the terminal commit recorded no anchor").toBe(true);
+    expect(commitAnchor, "the terminal commit anchor sits outside the commit window").toBeGreaterThanOrEqual(before);
+    expect(commitAnchor, "the terminal commit anchor sits outside the commit window").toBeLessThanOrEqual(after);
   });
 
   it("a re-entered hop records the re-entry anchor the predicate compared", async () => {
@@ -661,7 +740,7 @@ describe("Protocol-Gate override walk unification", () => {
 
     // An EVOLVE artifact written during the walk, before the regression: it is
     // fresh against the walk's own `since` but older than any re-entry anchor.
-    h.createKD(`process-early-${s}.md`, "process evidence");
+    h.createKD(`process-early-${s}.md`, completeKDContent("process evidence"));
     h.ageKD(`process-early-${s}.md`, walkSince + 1);
     await h.tick(s, "t11-hop");
     expect(h.hooks.sessionPhaseMap.get(s)).toBe(h.hooks.STATES.VERIFY);
@@ -771,7 +850,7 @@ describe("Protocol-Gate override walk unification", () => {
     h.hooks.sessionPhaseMap.set(s, h.hooks.STATES.EVOLVE);
     h.hooks.sessionPhaseMap.set(`${s}:sid`, s);
     await h.commit(s, "{10,11,12}");
-    h.createFreshKD(`process-fresh-${s}.md`, "process evidence");
+    h.createFreshKD(`process-fresh-${s}.md`, completeKDContent("process evidence"));
     await h.tick(s, "t10-1");
     expect(h.hooks.sessionPhaseMap.get(s)).toBe(h.hooks.STATES.CLEANUP);
     expect(h.marker(s).phases).toEqual([11, 12]);
@@ -840,7 +919,7 @@ describe("Protocol-Gate override walk unification", () => {
     await h.initOverseer(s);
     h.hooks.sessionPhaseMap.set(s, h.hooks.STATES.EXTRACT);
     h.hooks.sessionPhaseMap.set(`${s}:sid`, s);
-    h.createKD(`composed-old-${s}.md`, "composed evidence");
+    h.createKD(`composed-old-${s}.md`, completeKDContent("composed evidence"));
     h.ageKD(`composed-old-${s}.md`, Date.now() - 60000);
     await h.commit(s, "{9,10}");
     const anchor = h.marker(s).since;
@@ -851,7 +930,7 @@ describe("Protocol-Gate override walk unification", () => {
     expect(walkHopRecords(s)).toHaveLength(0);
 
     // Positive control: an artifact at or after the anchor does complete it.
-    h.createFreshKD(`composed-fresh-${s}.md`, "composed evidence");
+    h.createFreshKD(`composed-fresh-${s}.md`, completeKDContent("composed evidence"));
     await h.tick(s, "t17-fresh");
     expect(h.hooks.sessionPhaseMap.get(s)).toBe(h.hooks.STATES.EVOLVE);
     expect(walkHopRecords(s)).toHaveLength(1);
@@ -861,7 +940,7 @@ describe("Protocol-Gate override walk unification", () => {
     await h.initOverseer(e);
     h.hooks.sessionPhaseMap.set(e, h.hooks.STATES.EVOLVE);
     h.hooks.sessionPhaseMap.set(`${e}:sid`, e);
-    h.createKD(`process-old-${e}.md`, "process evidence");
+    h.createKD(`process-old-${e}.md`, completeKDContent("process evidence"));
     h.ageKD(`process-old-${e}.md`, Date.now() - 60000);
     await h.commit(e, "{10,11}");
     h.clearLog();
@@ -876,7 +955,7 @@ describe("Protocol-Gate override walk unification", () => {
     await h.initOverseer(d);
     h.hooks.sessionPhaseMap.set(d, h.hooks.STATES.EVOLVE);
     h.hooks.sessionPhaseMap.set(`${d}:sid`, d);
-    h.createKD(`process-pre-${d}.md`, "process evidence");
+    h.createKD(`process-pre-${d}.md`, completeKDContent("process evidence"));
     h.ageKD(`process-pre-${d}.md`, Date.now() - 60000);
     h.seedWalk(d, [9, 10], Date.now() - 30000);
     h.clearLog();
@@ -1081,7 +1160,7 @@ describe("Protocol-Gate override walk unification", () => {
     h.hooks.sessionPhaseMap.set(r, h.hooks.STATES.EVOLVE);
     h.hooks.sessionPhaseMap.set(`${r}:sid`, r);
     await h.commit(r, "{10,11,12}");
-    h.createFreshKD(`process-fresh-${r}.md`, "process evidence");
+    h.createFreshKD(`process-fresh-${r}.md`, completeKDContent("process evidence"));
     await h.tick(r, "t16-complete-1");
     h.createFreshKD(`cleanup-walk-${r}.md`, h.cleanupKD(r));
     await h.tick(r, "t16-complete-2");

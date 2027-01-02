@@ -67,3 +67,10 @@ When consolidating friction, sweep the `## Process Friction` tables of every lif
 | ID     | Issue                       | Severity            | Status                  | Fixed by            |
 | ------ | --------------------------- | ------------------- | ----------------------- | ------------------- |
 | PF-001 | {{description of friction}} | {{low/medium/high}} | {{unresolved/resolved}} | {{agent or PR ref}} |
+
+## References
+
+Runtime KDs are cleanup targets, so a claim that has to outlive the lifecycle names at least one durable substitute — a commit, an issue record, a memory entry, a report, or a tracked file — beside its runtime pointer.
+
+- {{durable substitute carrying the claim}}
+- {{runtime KD path: the pointer to the substitute}}

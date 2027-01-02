@@ -111,8 +111,29 @@ author: Artisan
 `;
   }
 
+  // A generic complete artifact: a parseable frontmatter block with an
+  // allowlisted status plus a body carrying a heading. The advance floor reads
+  // the body beyond the frontmatter, so a fixture that is meant to advance a
+  // phase writes one of these rather than a bare string.
+  function genericKD(body = "- test evidence") {
+    return `---
+title: "KD: test"
+version: 1.0.0
+status: draft
+type: document
+author: test
+session_id: "ses_test"
+superseded_by: null
+---
+
+# KD: test
+
+${body}
+`;
+  }
+
   function createKD(filename, content) {
-    const body = content ?? (/^impl-/i.test(filename) ? liveImplKD() : "test content");
+    const body = content ?? (/^impl-/i.test(filename) ? liveImplKD() : genericKD());
     try { mkdirSync(knowledgeDir, { recursive: true }); } catch (_) {}
     writeFileSync(join(knowledgeDir, filename), body);
   }
@@ -135,7 +156,16 @@ author: Artisan
   function registryContent(rows) {
     const yaml = rows.map(([id, state]) => `  ${id}: ${state}`).join("\n");
     const table = rows.map(([id, state]) => `| ${id} | desc | ${state} |`).join("\n");
-    return `## Milestone States
+    return `---
+title: "MILESTONE REGISTRY: test"
+version: 1.0.0
+status: approved
+type: milestones
+author: Pathfinder
+superseded_by: null
+---
+
+## Milestone States
 
 \`\`\`yaml
 milestones:
@@ -587,11 +617,11 @@ superseded_by: null
       // path teaches this session's knowledge dir.
       await hooks["tool.execute.before"](
         { tool: "write", sessionID: s, callID: "c1" },
-        { args: { filePath: abs, content: "intent" } }
+        { args: { filePath: abs, content: genericKD("# INTENT: test\n\n- evidence\n") } }
       );
       expect(hooks.sessionPhaseMap.get(s)).toBe(hooks.STATES.INTENT);
       // Runtime creates the file; the next disk check reads the learned dir.
-      writeFileSync(abs, "intent");
+      writeFileSync(abs, genericKD("# INTENT: test\n\n- evidence\n"));
       await hooks["tool.execute.before"](
         { tool: "skill", sessionID: s, callID: "c2" },
         { args: {} }
@@ -1275,6 +1305,106 @@ superseded_by: null
     }
   });
 
+  // Lifecycle-end scratch cleanup reaches a workspace directory, so every case
+  // here builds its own workspace: a temp root carrying both the `knowledge/`
+  // dir and the `.swarm/tmp/` scratch surface, with the knowledge-dir seam
+  // pointed at the former for the duration of the test. The cleanup resolves the
+  // workspace as the knowledge dir's parent, so owning both keeps the real
+  // workspace out of reach.
+  describe("lifecycle-end scratch cleanup", () => {
+    function scratchWorkspace(name) {
+      const root = mkdtempSync(join(tmpdir(), `pg-scratch-${name}-`));
+      return { root, scratchDir: join(root, ".swarm", "tmp") };
+    }
+
+    async function inWorkspace(ws, fn) {
+      const keepKnowledge = process.env.PROTOCOL_GATE_KNOWLEDGE_DIR;
+      const keepShared = process.env.KNOWLEDGE_GATE_PROJECT_ROOT;
+      process.env.PROTOCOL_GATE_KNOWLEDGE_DIR = join(ws.root, "knowledge");
+      delete process.env.KNOWLEDGE_GATE_PROJECT_ROOT;
+      try {
+        await fn();
+      } finally {
+        if (keepKnowledge === undefined) delete process.env.PROTOCOL_GATE_KNOWLEDGE_DIR;
+        else process.env.PROTOCOL_GATE_KNOWLEDGE_DIR = keepKnowledge;
+        if (keepShared === undefined) delete process.env.KNOWLEDGE_GATE_PROJECT_ROOT;
+        else process.env.KNOWLEDGE_GATE_PROJECT_ROOT = keepShared;
+        rmSync(ws.root, { recursive: true, force: true });
+      }
+    }
+
+    it("removes every child of the workspace scratch directory and keeps the directory itself", async () => {
+      const ws = scratchWorkspace("children");
+      mkdirSync(join(ws.scratchDir, "nested", "deeper"), { recursive: true });
+      writeFileSync(join(ws.scratchDir, "audit.json"), "{}");
+      writeFileSync(join(ws.scratchDir, "report.txt"), "scratch");
+      writeFileSync(join(ws.scratchDir, "nested", "deeper", "note.json"), "{}");
+
+      await inWorkspace(ws, () => {
+        const removed = hooks.cleanupScratchDir(sid("scratch-children"));
+
+        expect(removed).toBe(3);
+        expect(readdirSync(ws.scratchDir)).toEqual([]);
+        expect(statSync(ws.scratchDir).isDirectory()).toBe(true);
+      });
+    });
+
+    it("leaves sibling files and other project directories untouched", async () => {
+      const ws = scratchWorkspace("siblings");
+      mkdirSync(ws.scratchDir, { recursive: true });
+      mkdirSync(join(ws.root, "src"), { recursive: true });
+      mkdirSync(join(ws.root, "knowledge"), { recursive: true });
+      writeFileSync(join(ws.scratchDir, "scratch.json"), "{}");
+      writeFileSync(join(ws.root, "README.md"), "workspace root file");
+      writeFileSync(join(ws.root, ".swarm", "state.json"), "sibling of the scratch directory");
+      writeFileSync(join(ws.root, "src", "app.js"), "// source");
+      writeFileSync(join(ws.root, "knowledge", "intent-a.md"), "kd");
+
+      await inWorkspace(ws, () => {
+        hooks.cleanupScratchDir(sid("scratch-siblings"));
+
+        expect(readdirSync(ws.scratchDir)).toEqual([]);
+        expect(existsSync(join(ws.root, "README.md"))).toBe(true);
+        expect(existsSync(join(ws.root, ".swarm", "state.json"))).toBe(true);
+        expect(existsSync(join(ws.root, "src", "app.js"))).toBe(true);
+        expect(existsSync(join(ws.root, "knowledge", "intent-a.md"))).toBe(true);
+      });
+    });
+
+    it("is a silent no-op on a missing scratch directory", async () => {
+      const ws = scratchWorkspace("missing");
+
+      await inWorkspace(ws, () => {
+        expect(hooks.cleanupScratchDir(sid("scratch-missing"))).toBe(0);
+        // Nothing to clean is not a reason to create the scratch surface.
+        expect(existsSync(ws.scratchDir)).toBe(false);
+      });
+    });
+
+    it("clears the workspace scratch directory at lifecycle end on a REPORT write and a REPORT edit", async () => {
+      for (const tool of ["write", "edit"]) {
+        const ws = scratchWorkspace(`report-${tool}`);
+        mkdirSync(ws.scratchDir, { recursive: true });
+        writeFileSync(join(ws.scratchDir, "audit-leftover.json"), "{}");
+        const s = sid(`scratch-report-${tool}`);
+        await initOverseer(s);
+        hooks.sessionPhaseMap.set(s, hooks.STATES.REPORT);
+        hooks.sessionPhaseMap.set(`${s}:sid`, s);
+        hooks.sessionPhaseMap.set(`${s}:gen`, 0);
+
+        await inWorkspace(ws, async () => {
+          await hooks["tool.execute.before"](
+            { tool, sessionID: s, callID: "c1" },
+            { args: { filePath: `knowledge/report-final-${s}.md`, content: "report" } }
+          );
+
+          expect(readdirSync(ws.scratchDir)).toEqual([]);
+          expect(existsSync(ws.scratchDir)).toBe(true);
+        });
+      }
+    });
+  });
+
   it("preCleanupHook archives correction sections from ending-generation KDs before cleanup", () => {
     const s = sid("precleanup-archive");
     const specContent = `---
@@ -1542,7 +1672,7 @@ Amendment body.
       // is stamped past the override anchor the phase command just recorded, so
       // the freshness check cannot depend on the filesystem's mtime resolution.
       const intentPath = join(knowledgeDir, `intent-config-audit-${s}.md`);
-      createKD(`intent-config-audit-${s}.md`, "# INTENT: test\n");
+      createKD(`intent-config-audit-${s}.md`, genericKD("# INTENT: test\n\n- evidence\n"));
       utimesSync(intentPath, new Date(), new Date(Date.now() + 5000));
       await afterHook.handler({
         tool: "write",
@@ -3849,10 +3979,10 @@ ${registryContent([["M1", "checked-off"], ["M2", "checked-off"]])}
       await initOverseer(s);
       hooks.sessionPhaseMap.set(s, hooks.STATES.SWARM);
       hooks.sessionPhaseMap.set(`${s}:sid`, s);
-      // A pending row cannot complete directly — the check-off transition from
-      // pending is invalid, which is exactly the silent-failure shape the
-      // diagnostic exists to surface (impl KD written before the dispatch flip).
-      createRegistry(s, [["M1", "pending"]]);
+      // A failed row still rejects the evidence-landed transition — the settle
+      // from failed is invalid, which is exactly the silent-failure shape the
+      // diagnostic exists to surface.
+      createRegistry(s, [["M1", "failed"]]);
 
       const artisan = sid("m1-diag-1-art");
       await hooks["chat.params"]({ sessionID: artisan, agent: "artisan" }, {});
@@ -3871,7 +4001,7 @@ ${registryContent([["M1", "checked-off"], ["M2", "checked-off"]])}
         try { rmSync(logPath); } catch (_) {}
       }
       // The registry row is untouched by the failed attempt.
-      expect(readFileSync(join(knowledgeDir, `milestones-feature-${s}.md`), "utf8")).toContain("  M1: pending");
+      expect(readFileSync(join(knowledgeDir, `milestones-feature-${s}.md`), "utf8")).toContain("  M1: failed");
     });
 
     it("AUTO_CHECKOFF_UNMATCHED fires on the loud channel when no parent candidate matches the filename", async () => {
@@ -5069,7 +5199,7 @@ milestones:
       hooks.sessionPhaseMap.set(`${s}:sid`, s);
       createRegistry(s, [["M1", "in-progress"]]);
       createKD(`review-older-${s}.md`, verdictKD("FAIL", "impl-M1 defect", "", ["M1"]));
-      createKD(`review-newer-${s}.md`, "no verdict frontmatter");
+      createKD(`review-newer-${s}.md`, genericKD("## Review Findings\n\nNo verdict field is declared here.\n"));
       // Make the newer KD decisively newest via mtime so the filename
       // tie-break is not load-bearing (newest wins).
       utimesSync(join(knowledgeDir, `review-newer-${s}.md`), new Date(), new Date(Date.now() + 5000));
@@ -5153,7 +5283,7 @@ milestones:
       hooks.sessionPhaseMap.set(`${verdictless}:sid`, verdictless);
       seedVerifySession(verdictless);
       // A review round that ended before its verdict was written.
-      createKD(`review-abandoned-${verdictless}.md`, "## Review Findings\n\nNo verdict was written.\n");
+      createKD(`review-abandoned-${verdictless}.md`, genericKD("## Review Findings\n\nNo verdict was written.\n"));
       try { rmSync(logPath); } catch (_) {}
 
       const verdictlessAdvanced = await withDebugOff(() =>
@@ -5206,7 +5336,7 @@ milestones:
       expect(countRecords(log, "REVIEW_KD_MISSING")).toBe(1);
 
       // A different blocking condition is a different event, not a repeat.
-      createKD(`review-abandoned-${s}.md`, "## Review Findings\n\nNo verdict was written.\n");
+      createKD(`review-abandoned-${s}.md`, genericKD("## Review Findings\n\nNo verdict was written.\n"));
       await withDebugOff(() => hooks.checkDiskAdvancement(s, hooks.STATES.VERIFY, hooks.sessionPhaseMap, hooks.swarmDispatchCount));
       const grown = readFileSync(logPath, "utf8");
       expect(countRecords(grown, "VERDICT_MISSING")).toBe(1);
@@ -5609,7 +5739,7 @@ milestones:
       await initOverseer(s);
       hooks.sessionPhaseMap.set(s, hooks.STATES.PREFLIGHT);
       hooks.sessionPhaseMap.set(`${s}:sid`, s);
-      createKD(`preflight-legacy-${s}.md`, "test content");
+      createKD(`preflight-legacy-${s}.md`, genericKD("## Verification\n\n- preflight evidence without a verdict field\n"));
       try { rmSync(logPath); } catch (_) {}
       await tick(s, "c1");
       expect(hooks.sessionPhaseMap.get(s)).toBe(hooks.STATES.PREFLIGHT);
@@ -8498,6 +8628,13 @@ RESULT KD: knowledge/impl-M1-foo-${s}.md`;
 
       observed.add(verdictFor().reason);
       createKD(file, "plain body with no frontmatter fence");
+      observed.add(verdictFor().reason);
+      // A declaration that stops at the closing fence carries no body: the
+      // completeness floor refuses it as its own reason.
+      createKD(
+        file,
+        `---\ntitle: "CLEANUP: test"\nversion: 1.0.0\nstatus: draft\ntype: cleanup\nsession_id: "${s}"\nauthor: Committer\nsuperseded_by: null\n---\n`
+      );
       observed.add(verdictFor().reason);
       createKD(file, cleanupKD(s).replace("type: cleanup", "type: report"));
       observed.add(verdictFor().reason);

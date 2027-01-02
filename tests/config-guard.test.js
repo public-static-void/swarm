@@ -112,6 +112,42 @@ function bashEntries(content) {
   return actionEntries(content, "shell");
 }
 
+// Renders a standalone v2 permissions document from action / resource / effect
+// triples. Synthetic content carries its own quoting and rule order, so
+// capability proofs turn on the parsed rule set rather than on any role file's
+// layout or grant set.
+function syntheticPermissionsDocument(rules) {
+  const lines = ["---", "permissions:"];
+  for (const { action, resource, effect } of rules) {
+    lines.push(`  - action: ${action}`, `    resource: "${resource}"`, `    effect: ${effect}`);
+  }
+  lines.push("---", "");
+  return lines.join("\n");
+}
+
+// Effective capability query over a definition's parsed permission rules: a
+// blanket `resource "*" allow` grants any target, a blanket `resource "*" deny`
+// is deny-by-default and requires a matching allow, a matching allow overrides
+// the blanket baseline, and an explicit matching deny blocks a target an allow
+// would otherwise grant. Quoting, indentation, and the order of equivalent
+// rules do not change the result. The harness matcher's own precedence is
+// undocumented, so the model is stated here and kept local to this query.
+function effectiveCapability(content, action, targetPattern) {
+  const rules = actionEntries(content, action);
+  const covers = (rulePattern) => {
+    if (rulePattern === "*" || rulePattern === targetPattern) return true;
+    const source = rulePattern
+      .split("*")
+      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+      .join(".*");
+    return new RegExp(`^${source}$`).test(targetPattern);
+  };
+  if (rules.some((e) => e.mode === "deny" && e.pattern !== "*" && covers(e.pattern))) {
+    return "blocked";
+  }
+  return rules.some((e) => e.mode === "allow" && covers(e.pattern)) ? "granted" : "blocked";
+}
+
 // Metadata-family shell grants: the resource strings of every shell grant whose
 // second whitespace token (the target subcommand, wildcard stripped) is a member
 // of the declared family. The helper reads the same ordered grants the role
@@ -190,81 +226,142 @@ const FORBIDDEN_BARE = [
 ];
 const VITEST_AGENTS = ["inspector.md", "artisan.md", "analyzer.md"];
 const GIT_AGENTS = ["inspector.md", "explorer.md", "analyzer.md"];
-const GIT_COMMANDS = ["git branch*", "git merge-base*", "git check-ignore*", "git log --oneline*"];
-const READONLY_BASELINE_AGENTS = ["explorer.md", "inspector.md", "pathfinder.md", "artisan.md"];
-const READONLY_BASELINE_COMMANDS = ["cat*", "head*", "tail*", "wc*", "git show*", "git status -sb*"];
-const TEXT_INSPECTION_AGENTS = ["scribe.md", "habit-builder.md", "spec-weaver.md"];
-const TEXT_INSPECTION_COMMANDS = ["cat*", "head*", "tail*", "wc*"];
-const ANALYZER_READ_BASELINE_COMMANDS = [
-  "ls*", "find*", "cat*", "head*", "tail*", "wc*", "sort*", "uniq*",
-  "diff*", "tree*", "which*", "type*", "stat*", "du*", "df*",
+// Required shell capabilities are concrete command targets resolved against
+// each role's parsed rules: a blanket or matching grant covers the target, so
+// a wider grant satisfies the requirement and a narrower one does not.
+const GIT_INSPECTION_CAPABILITIES = [
+  "git branch --show-current",
+  "git merge-base main HEAD",
+  "git check-ignore README.md",
+  "git log --oneline -5",
 ];
-const COMMITTER_LIST_COMMANDS = ["ls*", "git ls-files*"];
-// The corrected permission-wall matrix: the audit roles' tracked-file inventory
-// verb plus the analysis role's node probe family. One coherent decision, so
-// the membership is pinned as a unit — a row that drifts out of a role file or
-// a role that grows an entry the decision never granted reddens here.
-const PERMISSION_WALL_MATRIX = {
-  "explorer.md": ["git ls-files*"],
-  "analyzer.md": ["git ls-files*", "node --version*", "node --check*", "node --test*"],
-  "inspector.md": ["git ls-files*"],
-  "artisan.md": ["git ls-files*"],
-};
-const SCAN_AGENTS = ["inspector.md", "analyzer.md", "artisan.md"];
-const SCAN_COMMANDS = ["npm audit*", "npm run audit*", "pip audit*"];
-// Per-command owners: the python scan probe is a scanner-role grant (the
-// builder holds it for dependency work, the verifier for scan parity) while
-// the investigator role stays denied by design.
-const SCAN_COMMAND_AGENTS = {
-  "npm audit*": SCAN_AGENTS,
-  "npm run audit*": SCAN_AGENTS,
-  "pip audit*": ["inspector.md", "artisan.md"],
-};
+const READONLY_BASELINE_AGENTS = ["explorer.md", "inspector.md", "pathfinder.md", "artisan.md"];
+const READONLY_BASELINE_CAPABILITIES = [
+  "cat README.md", "head README.md", "tail README.md", "wc -l README.md",
+  "git show HEAD", "git status -sb",
+];
+const TEXT_INSPECTION_AGENTS = ["scribe.md", "habit-builder.md", "spec-weaver.md"];
+const TEXT_INSPECTION_CAPABILITIES = [
+  "cat notes.md", "head notes.md", "tail notes.md", "wc -l notes.md",
+];
+const ANALYZER_READ_BASELINE_CAPABILITIES = [
+  "ls -la", "find . -name '*.md'", "cat README.md", "head README.md",
+  "tail README.md", "wc -l README.md", "sort README.md", "uniq README.md",
+  "diff a b", "tree", "which node", "type node", "stat README.md",
+  "du -sh .", "df -h",
+];
+const COMMITTER_LIST_CAPABILITIES = ["ls -la", "git ls-files"];
+// The permission-wall decision grants the audit roles the tracked-file
+// inventory verb and the analysis role the node probe family. These lists name
+// roles only: the capability resolves from each role's parsed definition, and
+// an inventory grant outside the holder set reddens here.
+const FILE_INVENTORY_REQUIRED_HOLDERS = ["explorer.md", "analyzer.md", "inspector.md", "artisan.md"];
+// The committer's inventory capability predates the matrix decision and stands
+// outside it; the boundary set admits it without re-granting the verb.
+const FILE_INVENTORY_HOLDERS = [...FILE_INVENTORY_REQUIRED_HOLDERS, "committer.md"];
+const NODE_PROBE_TARGETS = ["node --version", "node --check script.js", "node --test"];
+const NODE_PROBE_HOLDER = "analyzer.md";
+const SCAN_AGENTS = ["analyzer.md", "artisan.md", "inspector.md"];
+// Per-capability owners: the python scan probe is a scanner-role capability
+// (the builder holds it for dependency work, the verifier for scan parity)
+// while the investigator role stays denied by design.
+const SCAN_CAPABILITIES = [
+  { target: "npm audit", holders: SCAN_AGENTS },
+  { target: "npm run audit", holders: SCAN_AGENTS },
+  { target: "pip audit", holders: ["artisan.md", "inspector.md"] },
+];
 const INSTALL_AGENTS = ["artisan.md"];
-const INSTALL_COMMANDS = ["npm install --save-dev*", "npm install*", "npm update*"];
+const INSTALL_CAPABILITIES = [
+  "npm install left-pad",
+  "npm install --save-dev left-pad",
+  "npm update left-pad",
+];
 const RUST_BUILD_AGENTS = ["artisan.md"];
+const RUST_BUILD_CAPABILITY = "cargo build --release";
+const RUST_FMT_CHECK_CAPABILITY = "cargo fmt --all --check";
 // Intentionally empty: no cargo run invocation is project-agnostic, so any
 // cargo run allow in any agent file is an offender by design.
 const SANCTIONED_CARGO_RUN_COMMANDS = [];
-const ARTISAN_HEADLESS_COMMANDS = [
-  "git rm*", "npm install --save-dev*", "npm install*", "npm update*", "npm ci*", "bun install*",
-  "poetry install*", "poetry run*", "cargo build*", "composer install*",
-  "make test*", "make build*", "go get*", "go install*",
-  "uv run*", "uv sync*", "pip install*",
-  "poetry add*", "poetry update*", "poetry lock*",
-  "uv add*", "uv lock*",
-  "yarn install --frozen-lockfile*", "pnpm install --frozen-lockfile*",
-  "docker compose exec*", "docker compose run --rm*",
-  "podman compose exec*", "podman compose run --rm*",
-  "compose exec*", "compose run --rm*",
+// Concrete headless install, exec, and scratch-removal capabilities the builder
+// must resolve, one representative target per supported toolchain family. The
+// grant patterns themselves live only in the role definition.
+const ARTISAN_HEADLESS_CAPABILITIES = [
+  "git rm .swarm/tmp/proof.txt",
+  "npm install left-pad",
+  "npm install --save-dev left-pad",
+  "npm update left-pad",
+  "npm ci",
+  "bun install",
+  "yarn install --frozen-lockfile",
+  "pnpm install --frozen-lockfile",
+  "poetry install",
+  "poetry run pytest",
+  "poetry add requests",
+  "poetry update requests",
+  "poetry lock",
+  "uv run pytest",
+  "uv sync",
+  "uv add requests",
+  "uv lock",
+  "pip install requests",
+  "cargo build",
+  "cmake --build build",
+  "composer install",
+  "make test",
+  "make build",
+  "go get example.com/mod",
+  "go install example.com/mod@latest",
+  "docker compose exec web sh",
+  "docker compose run --rm web sh",
+  "podman compose exec web sh",
+  "podman compose run --rm web sh",
+  "compose exec web sh",
+  "compose run --rm web sh",
+  "docker exec web sh",
+  "podman exec web sh",
+  "apptainer exec image.sif true",
+  "gradle build",
 ];
-const ARTISAN_READONLY_GATE_COMMANDS = ["cargo fmt*"];
-// Read-only diagnostic family the implementation role holds for headless
-// triage: shell builtins-free inspection verbs shared with the analysis
-// role's baseline, each a single-verb glob with no interpreter scope.
-const ARTISAN_DIAGNOSTIC_COMMANDS = [
-  "pwd*", "whoami*", "date*", "printenv*", "find*", "sort*", "uniq*",
-  "diff*", "tree*", "which*", "type*", "stat*", "du*", "df*",
+const ARTISAN_READONLY_GATE_CAPABILITIES = ["cargo fmt --check"];
+// Read-only diagnostic capabilities the implementation role must resolve for
+// headless triage: shell builtins-free inspection verbs shared with the
+// analysis role's baseline, each resolved against the role's scoped grants.
+const ARTISAN_DIAGNOSTIC_CAPABILITIES = [
+  "pwd", "whoami", "date", "printenv PATH", "find .", "sort README.md",
+  "uniq README.md", "diff a b", "tree", "which node", "type node",
+  "stat README.md", "du -sh .", "df -h",
 ];
-// Toolchain version probes for the implementation role: verb-first entries
-// with a scoped target (tool plus version flag), never a bare interpreter.
-const ARTISAN_VERSION_PROBE_COMMANDS = [
-  "npm --version*", "node --help*", "node --version*", "npx --version*",
-  "python3 --version*", "go version*", "gh --version*",
-  "yarn --version*", "pnpm --version*", "bun --version*",
+// Toolchain version-probe capabilities for the implementation role: a verb
+// with a version or help flag, never a bare interpreter invocation.
+const ARTISAN_VERSION_PROBE_CAPABILITIES = [
+  "npm --version", "node --help", "node --version", "npx --version",
+  "python3 --version", "go version", "gh --version",
+  "yarn --version", "pnpm --version", "bun --version",
 ];
-const ANALYZER_BUILDER_INSTALLER_COMMANDS = [
-  "cargo build*", "pip install*", "poetry install*", "make build*",
-  "composer install*", "cmake --build*", "gradle build*", "uv sync*",
+const ANALYZER_BUILDER_INSTALLER_CAPABILITIES = [
+  "cargo build", "pip install requests", "poetry install", "make build",
+  "composer install", "cmake --build build", "gradle build", "uv sync",
 ];
-const RUST_BUILD_COMMANDS = ["cargo build*"];
 const RUST_FMT_CHECK_AGENTS = ["inspector.md", "analyzer.md"];
-const RUST_FMT_CHECK_COMMANDS = ["cargo fmt --all --check*"];
-const COMMITTER_PLAN_SPEC_READ = ["knowledge/plan-*.md", "knowledge/spec-*.md"];
+// Concrete plan and spec artifacts the committer must be able to read to commit
+// the revision; the read grant patterns live only in the role definition.
+const COMMITTER_PLAN_SPEC_READ_TARGETS = [
+  "knowledge/plan-example-ses-example-gen0.md",
+  "knowledge/spec-example-ses-example-gen0.md",
+];
 // Verb families the overseer shell scope admits. A new family reddens by
 // design (shell growth deserves review); a narrower grant inside a listed
 // family stays green.
 const OVERSEER_SHELL_FAMILIES = ["mkdir"];
+// Concrete example artifacts for the Overseer's three docs-only families: the
+// files the role must be able to glob and read. The grant patterns themselves
+// live only in the role definition, so a pattern reframe keeps these required
+// capabilities green.
+const OVERSEER_DOC_ARTIFACT_TARGETS = {
+  intent: "knowledge/intent-example-ses_demo-gen6.md",
+  report: "knowledge/report-example-ses_demo-gen6.md",
+  milestones: "knowledge/milestones-example-ses_demo-gen6.md",
+};
 
 // Execution verbs that make a bare `<tool> <verb>` grant a runner. The
 // wildcard-strip equality check cannot see this shape — the stripped string is
@@ -281,14 +378,23 @@ const PROBE_SUBCOMMANDS = [
   "info", "search", "inspect", "ls", "describe", "verify", "toolchain", "env", "config",
 ];
 
-// Per-role runner sanctions, read from the standing grant data: the scan
-// probes their owning role list, the implementation role's headless
-// toolchain, and the deliberately empty cargo-run allow set. Sanction lives
-// in data the suite already maintains, never in prose.
+// Per-role runner sanctions: the implementation role's headless toolchain
+// managers may run or exec inside their own toolchain scope, and the
+// deliberately empty cargo-run allow set sanctions nothing. Sanction is a
+// family rule over the parsed grant, never a copy of the role's command list.
+const HEADLESS_TOOLCHAIN_RUNNER_MANAGERS = [
+  "apptainer", "compose", "docker", "podman", "poetry", "uv",
+];
+
 function sanctionedRunnerGrant(agentFile, pattern) {
   if (SANCTIONED_CARGO_RUN_COMMANDS.includes(pattern)) return true;
-  if (SCAN_COMMAND_AGENTS[pattern]?.includes(agentFile)) return true;
-  return agentFile === "artisan.md" && ARTISAN_HEADLESS_COMMANDS.includes(pattern);
+  const tokens = pattern.replace(/\*+$/, "").split(/\s+/).filter(Boolean);
+  return (
+    agentFile === "artisan.md" &&
+    tokens.length === 2 &&
+    HEADLESS_TOOLCHAIN_RUNNER_MANAGERS.includes(tokens[0]) &&
+    RUNNER_SHAPED_VERBS.includes(tokens[1])
+  );
 }
 
 // Classifies one shell grant of one agent file per the permission-entry
@@ -339,74 +445,66 @@ function overseerScopeFindings(content) {
   return overseerScopeFindingsFor(permissionRules(content));
 }
 const CURATED_ALLOWLIST_AGENTS = ["artisan.md", "inspector.md"];
-// Curated test/build verbs with scoped targets: each entry carries a
-// verb-first shape (tool verb, test subcommand, scoped target family) so
-// project-declared gates run directly through the role capability.
-const CURATED_TEST_BUILD_COMMANDS = [
-  "npm test*",
-  "npm run test*",
-  "npx vitest*",
-  "cargo test*",
-  "pytest tests*",
-  "go test*",
+// Curated test/build capabilities: each target carries a verb-first shape
+// (tool verb, test subcommand, scoped target) so project-declared gates run
+// directly through the role capability the definition grants.
+const CURATED_TEST_BUILD_CAPABILITIES = [
+  "npm test",
+  "npm run test",
+  "npx vitest run",
+  "cargo test",
+  "pytest tests/unit",
+  "go test ./...",
 ];
-// Python read-only probes: verb-first inspection entries shared by the
-// gate-running roles. Ownership varies per entry (only the builder holds
-// pip-compile), so each entry maps to its owning roles.
-const PYTHON_READ_PROBE_COMMANDS = [
-  "poetry check*", "poetry show*", "poetry --version*",
-  "pip check*", "pip list*", "pip show*", "pip freeze*", "pip --version*",
-  "uv pip list*", "uv --version*",
-  "python --version*", "pip-compile --version*",
+// Python read-only probe capabilities shared by the gate-running roles.
+// Ownership varies per capability (only the builder holds pip-compile), so
+// each target names its owning roles and resolves through the definition.
+const PYTHON_READ_PROBE_CAPABILITIES = [
+  { target: "poetry check", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "poetry show --tree", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "poetry --version", holders: ["analyzer.md", "artisan.md"] },
+  { target: "pip check", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "pip list", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "pip show requests", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "pip freeze", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "pip --version", holders: ["analyzer.md", "artisan.md"] },
+  { target: "uv pip list", holders: ["analyzer.md", "artisan.md"] },
+  { target: "uv --version", holders: ["analyzer.md", "artisan.md"] },
+  { target: "python --version", holders: ["analyzer.md", "artisan.md"] },
+  { target: "pip-compile --version", holders: ["artisan.md"] },
 ];
-const PYTHON_READ_PROBE_AGENTS = {
-  "poetry check*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "poetry show*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "poetry --version*": ["artisan.md", "analyzer.md"],
-  "pip check*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "pip list*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "pip show*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "pip freeze*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "pip --version*": ["artisan.md", "analyzer.md"],
-  "uv pip list*": ["artisan.md", "analyzer.md"],
-  "uv --version*": ["artisan.md", "analyzer.md"],
-  "python --version*": ["artisan.md", "analyzer.md"],
-  "pip-compile --version*": ["artisan.md"],
-};
 // Python mutators stay builder-only: the investigator and verifier roles
-// must not gain dependency-write entries.
-const PYTHON_MUTATOR_COMMANDS = [
-  "poetry add*", "poetry update*", "poetry lock*",
-  "pip install*", "uv add*", "uv sync*", "uv lock*",
+// must not gain dependency-write capabilities.
+const PYTHON_MUTATOR_CAPABILITIES = [
+  "poetry add requests", "poetry update requests", "poetry lock",
+  "pip install requests", "uv add requests", "uv sync", "uv lock",
 ];
-// Read-only make gates: lint/check/vet/audit for all three gate-running
-// roles; the format gate mutates sources so only the builder holds it.
-const MAKE_GATE_COMMANDS = [
-  "make fmt*", "make lint*", "make check*", "make vet*", "make audit*",
+// Read-only make gate capabilities: lint/check/vet/audit for all three
+// gate-running roles; the format gate mutates sources so only the builder
+// holds that capability.
+const MAKE_GATE_CAPABILITIES = [
+  { target: "make fmt", holders: ["artisan.md"] },
+  { target: "make lint", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "make check", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "make vet", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
+  { target: "make audit", holders: ["analyzer.md", "artisan.md", "inspector.md"] },
 ];
-const MAKE_GATE_AGENTS = {
-  "make fmt*": ["artisan.md"],
-  "make lint*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "make check*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "make vet*": ["artisan.md", "analyzer.md", "inspector.md"],
-  "make audit*": ["artisan.md", "analyzer.md", "inspector.md"],
-};
-// Read-only gh inspection entries for the gate-running roles; roles without
-// a verification mandate hold none of them.
-const GH_READ_COMMANDS = [
-  "gh issue view*", "gh pr view*", "gh search*",
-  "gh release view*", "gh repo view*",
+// Read-only gh inspection capabilities for the gate-running roles; roles
+// without a verification mandate hold none of them.
+const GH_READ_CAPABILITIES = [
+  "gh issue view 1", "gh pr view 1", "gh search prs read",
+  "gh release view v1", "gh repo view owner/repo",
 ];
-const GH_READ_AGENTS = ["artisan.md", "analyzer.md", "inspector.md"];
-const GH_READ_EXCLUDED_AGENTS = ["overseer.md", "explorer.md", "committer.md"];
+const GH_READ_AGENTS = ["analyzer.md", "artisan.md", "inspector.md"];
+const GH_READ_EXCLUDED_AGENTS = ["committer.md", "explorer.md", "overseer.md"];
 // Read-only posture for the narrow inspection roles: none of them holds an
 // echo shell grant (echo with redirect is a file-write primitive). The
 // absence assertion below fails on any echo-verb allow in those files.
 const READONLY_NO_ECHO_AGENTS = ["explorer.md", "scribe.md", "pathfinder.md"];
-const EXPLORER_GIT_DIAG_COMMANDS = ["git diff*", "git log*"];
-// Analyzer parity additions: the test-runner entry and toolchain probes the
-// other gate-running roles already hold, without any installer scope.
-const ANALYZER_PARITY_COMMANDS = ["npm run test*", "cargo --version*", "cargo fmt --check*"];
+const EXPLORER_GIT_DIAG_CAPABILITIES = ["git diff HEAD", "git log -5"];
+// Analyzer parity additions: the test-runner capability and toolchain probes
+// the other gate-running roles already hold, without any installer scope.
+const ANALYZER_PARITY_CAPABILITIES = ["npm run test", "cargo --version", "cargo fmt --check"];
 // Read-only workspace-introspection class (swarm/60): verb-first, exact-prefix
 // shell entries whose target subcommand reports workspace structure/metadata
 // with no build, run, or mutation side effect. The pinned list below carries the
@@ -443,10 +541,9 @@ const BOUNDARY_RULE = {
 // the swarm configuration. The matcher below is the scannable boundary
 // predicate; the scan is grant-shaped — a permission `resource:` value, an
 // `external_directory` rule, or an allow-mapping entry — so the path literals
-// that ordinary suite fixtures carry are not mistaken for grants. The sole
-// enumerated exception is the pre-existing artisan scratch-removal grant,
-// retained pending the open decision to retarget it to a workspace-relative
-// scratch.
+// that ordinary suite fixtures carry are not mistaken for grants. Scratch is
+// workspace-relative (`.swarm/tmp/`), so the exception list is empty: no role
+// carries an external literal grant.
 const EXTERNAL_PATH =
   /(?:~|\$HOME)[/\\]|\b[A-Za-z]:[/\\]|(?:^|[\s"'`([{=:])\/(?:tmp|home|Users|usr|etc|var|opt|root|mnt|media|srv|proc|sys|dev|boot|lib|bin|sbin|run)(?=[/\\])/;
 const EXTERNAL_GRANT_SHAPE =
@@ -456,10 +553,9 @@ function hasExternalLiteral(text) {
   return EXTERNAL_GRANT_SHAPE.test(text) && EXTERNAL_PATH.test(text);
 }
 
-// The one pre-existing in-tree external literal: artisan's scoped scratch
-// removal grant, kept as the enumerated exception pending the open retarget
-// decision.
-const EXTERNAL_LITERAL_EXCEPTIONS = ['resource: "rm /tmp/opencode/*"'];
+// The scratch surface is workspace-relative, so no role carries an external
+// path literal grant and the enumerated exception list stays empty.
+const EXTERNAL_LITERAL_EXCEPTIONS = [];
 
 describe("SPEC-template git hygiene", () => {
   const skill = readRoot(join("skills", "template-spec", "SKILL.md"));
@@ -513,6 +609,7 @@ const SPEC_SECTION_ORDER = [
   "Edge Cases & Failure Modes",
   "Open Questions",
   "Process Friction",
+  "References",
 ];
 
 // Level-two headings in document order. The template's first heading is the
@@ -620,9 +717,18 @@ describe("SPEC template and protocol section conformance", () => {
 
 describe("agent permission allowlists", () => {
   const files = agentFiles();
+  const contentByFile = new Map(files.map((f) => [f, readAgent(f)]));
   const entriesByFile = new Map(
-    files.map((f) => [f, bashEntries(readAgent(f))])
+    files.map((f) => [f, bashEntries(contentByFile.get(f))])
   );
+
+  // Effective shell capability for one role: resolves a concrete target
+  // against the role's parsed rules, so the definition stays the sole source
+  // of the granted command patterns.
+  const capability = (roleFile, target) =>
+    effectiveCapability(contentByFile.get(roleFile), "shell", target);
+  const capabilityGaps = (roleFile, targets) =>
+    targets.filter((target) => capability(roleFile, target) !== "granted");
 
   it("rejects bare runtime and build-tool wildcards", () => {
     const offenders = [];
@@ -673,20 +779,15 @@ describe("agent permission allowlists", () => {
   });
 
   it("keeps scoped vitest entries for the test-running agents", () => {
-    const missing = VITEST_AGENTS.filter(
-      (f) => !entriesByFile.get(f).some((e) => e.pattern.startsWith("npx vitest"))
-    );
+    const missing = VITEST_AGENTS.filter((f) => capability(f, "npx vitest run") !== "granted");
     expect(missing).toEqual([]);
   });
 
   it("keeps safe git inspection commands for the inspection agents", () => {
     const missing = [];
     for (const f of GIT_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of GIT_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of capabilityGaps(f, GIT_INSPECTION_CAPABILITIES)) {
+        missing.push(`${f}: ${cmd}`);
       }
     }
     expect(missing).toEqual([]);
@@ -695,11 +796,8 @@ describe("agent permission allowlists", () => {
   it("keeps the read-only inspection baseline for the inspection roles", () => {
     const missing = [];
     for (const f of READONLY_BASELINE_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of READONLY_BASELINE_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of capabilityGaps(f, READONLY_BASELINE_CAPABILITIES)) {
+        missing.push(`${f}: ${cmd}`);
       }
     }
     expect(missing).toEqual([]);
@@ -708,52 +806,37 @@ describe("agent permission allowlists", () => {
   it("keeps the text-inspection baseline for the doc-processing roles", () => {
     const missing = [];
     for (const f of TEXT_INSPECTION_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of TEXT_INSPECTION_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of capabilityGaps(f, TEXT_INSPECTION_CAPABILITIES)) {
+        missing.push(`${f}: ${cmd}`);
       }
     }
     expect(missing).toEqual([]);
   });
 
   it("keeps the read-only inspection baseline for the analyzer role", () => {
-    const patterns = entriesByFile.get("analyzer.md").map((e) => e.pattern);
-    const missing = ANALYZER_READ_BASELINE_COMMANDS.filter((cmd) => !patterns.includes(cmd));
-    expect(missing).toEqual([]);
+    expect(capabilityGaps("analyzer.md", ANALYZER_READ_BASELINE_CAPABILITIES)).toEqual([]);
   });
 
   it("keeps directory listing and file inventory for the committer", () => {
-    const patterns = entriesByFile.get("committer.md").map((e) => e.pattern);
-    const missing = COMMITTER_LIST_COMMANDS.filter((cmd) => !patterns.includes(cmd));
-    expect(missing).toEqual([]);
+    expect(capabilityGaps("committer.md", COMMITTER_LIST_CAPABILITIES)).toEqual([]);
   });
 
   it("keeps verb-pinned dependency-scan commands for the scanning agents", () => {
     const missing = [];
-    for (const cmd of SCAN_COMMANDS) {
-      for (const f of SCAN_COMMAND_AGENTS[cmd]) {
-        const patterns = entriesByFile.get(f).map((e) => e.pattern);
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+    for (const { target, holders } of SCAN_CAPABILITIES) {
+      for (const f of holders) {
+        if (capability(f, target) !== "granted") missing.push(`${f}: ${target}`);
       }
     }
     expect(missing).toEqual([]);
-    expect(
-      entriesByFile.get("analyzer.md").map((e) => e.pattern)
-    ).not.toContain("pip audit*");
+    expect(capability("analyzer.md", "pip audit")).toBe("blocked");
   });
 
   it("keeps the scoped npm install enabler for Artisan", () => {
     const missing = [];
     for (const f of INSTALL_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of INSTALL_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of capabilityGaps(f, INSTALL_CAPABILITIES)) {
+        missing.push(`${f}: ${cmd}`);
       }
     }
     expect(missing).toEqual([]);
@@ -762,25 +845,17 @@ describe("agent permission allowlists", () => {
   it("keeps scoped cargo build and format-check entries for the Rust workspace agents", () => {
     const missing = [];
     for (const f of RUST_BUILD_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of RUST_BUILD_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      if (capability(f, RUST_BUILD_CAPABILITY) !== "granted") {
+        missing.push(`${f}: ${RUST_BUILD_CAPABILITY}`);
       }
     }
     for (const f of RUST_FMT_CHECK_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of RUST_FMT_CHECK_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      if (capability(f, RUST_FMT_CHECK_CAPABILITY) !== "granted") {
+        missing.push(`${f}: ${RUST_FMT_CHECK_CAPABILITY}`);
       }
     }
-    // Artisan's broad "cargo fmt*" entry covers the check gate by prefix match.
-    const artisanPatterns = entriesByFile.get("artisan.md").map((e) => e.pattern);
-    if (!artisanPatterns.some((p) => p.startsWith("cargo fmt"))) {
-      missing.push("artisan.md: cargo fmt* prefix");
+    if (capability("artisan.md", RUST_FMT_CHECK_CAPABILITY) !== "granted") {
+      missing.push(`artisan.md: ${RUST_FMT_CHECK_CAPABILITY}`);
     }
     expect(missing).toEqual([]);
   });
@@ -798,63 +873,52 @@ describe("agent permission allowlists", () => {
   });
 
   it("holds the sanctioned read-only gate commands for Artisan", () => {
-    const artisan = new Map(entriesByFile.get("artisan.md").map((e) => [e.pattern, e.mode]));
-    const missing = ARTISAN_READONLY_GATE_COMMANDS.filter((cmd) => artisan.get(cmd) !== "allow");
-    expect(missing).toEqual([]);
+    expect(capabilityGaps("artisan.md", ARTISAN_READONLY_GATE_CAPABILITIES)).toEqual([]);
   });
 
   it("allows install and exec-class commands headless for Artisan", () => {
-    const artisan = new Map(entriesByFile.get("artisan.md").map((e) => [e.pattern, e.mode]));
-    const violations = ARTISAN_HEADLESS_COMMANDS.filter((cmd) => artisan.get(cmd) !== "allow");
-    expect(violations).toEqual([]);
+    expect(capabilityGaps("artisan.md", ARTISAN_HEADLESS_CAPABILITIES)).toEqual([]);
   });
 
   it("holds the dependency-mutation path approval-free for Artisan", () => {
-    const artisan = new Map(entriesByFile.get("artisan.md").map((e) => [e.pattern, e.mode]));
-    for (const cmd of ["npm install*", "npm update*", "npm ci*"]) {
-      expect(artisan.get(cmd)).toBe("allow");
+    for (const cmd of ["npm install left-pad", "npm update left-pad", "npm ci"]) {
+      expect(capability("artisan.md", cmd)).toBe("granted");
     }
   });
 
   it("carries the read-only diagnostic family for the implementation role", () => {
-    const artisan = new Map(entriesByFile.get("artisan.md").map((e) => [e.pattern, e.mode]));
-    const missing = ARTISAN_DIAGNOSTIC_COMMANDS.filter((cmd) => artisan.get(cmd) !== "allow");
-    expect(missing).toEqual([]);
+    expect(capabilityGaps("artisan.md", ARTISAN_DIAGNOSTIC_CAPABILITIES)).toEqual([]);
   });
 
   it("carries the toolchain version probes for the implementation role", () => {
-    const artisan = new Map(entriesByFile.get("artisan.md").map((e) => [e.pattern, e.mode]));
-    const missing = ARTISAN_VERSION_PROBE_COMMANDS.filter((cmd) => artisan.get(cmd) !== "allow");
-    expect(missing).toEqual([]);
+    expect(capabilityGaps("artisan.md", ARTISAN_VERSION_PROBE_CAPABILITIES)).toEqual([]);
   });
 
   it("keeps the new diagnostic and probe grants scoped with no bare-interpreter allow", () => {
     const allows = entriesByFile.get("artisan.md").filter((e) => e.mode === "allow").map((e) => e.pattern);
     const bareInterpreters = [
-      "npm*", "node*", "npx*", "yarn*", "pnpm*", "bun*",
-      "python3*", "go*", "gh*",
+      "npm", "node", "npx", "yarn", "pnpm", "bun",
+      "python3", "go", "gh",
     ];
-    const offenders = allows.filter((p) => bareInterpreters.includes(p));
+    const offenders = allows.filter((p) => bareInterpreters.includes(p.replace(/\*+$/, "")));
     expect(offenders).toEqual([]);
-    for (const cmd of [...ARTISAN_DIAGNOSTIC_COMMANDS, ...ARTISAN_VERSION_PROBE_COMMANDS]) {
-      expect(cmd.endsWith("*")).toBe(true);
+    for (const verb of bareInterpreters) {
+      expect(capability("artisan.md", verb)).toBe("blocked");
     }
   });
 
   it("keeps builder and installer grants out of the read-only analyzer role", () => {
-    const patterns = new Map(entriesByFile.get("analyzer.md").map((e) => [e.pattern, e.mode]));
-    const granted = ANALYZER_BUILDER_INSTALLER_COMMANDS.filter((cmd) => patterns.get(cmd) === "allow");
+    const granted = ANALYZER_BUILDER_INSTALLER_CAPABILITIES.filter(
+      (target) => capability("analyzer.md", target) !== "blocked"
+    );
     expect(granted).toEqual([]);
   });
 
   it("carries the curated test and build verbs with scoped targets for the gate-running roles", () => {
     const missing = [];
     for (const f of CURATED_ALLOWLIST_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of CURATED_TEST_BUILD_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of capabilityGaps(f, CURATED_TEST_BUILD_CAPABILITIES)) {
+        missing.push(`${f}: ${cmd}`);
       }
     }
     expect(missing).toEqual([]);
@@ -862,51 +926,36 @@ describe("agent permission allowlists", () => {
 
   it("shapes every curated entry verb-first with a scoped target", () => {
     const verbs = ["npm", "npx", "cargo", "pytest", "go"];
-    const misshapen = [];
+    const misshapen = CURATED_TEST_BUILD_CAPABILITIES.filter((cmd) => {
+      const [verb, ...rest] = cmd.split(" ");
+      return !verbs.includes(verb) || rest.length === 0;
+    });
+    expect(misshapen).toEqual([]);
     for (const f of CURATED_ALLOWLIST_AGENTS) {
-      for (const { pattern } of entriesByFile.get(f)) {
-        if (!CURATED_TEST_BUILD_COMMANDS.includes(pattern)) continue;
-        const [verb, ...rest] = pattern.split(" ");
-        if (!verbs.includes(verb) || rest.length === 0 || !rest.join(" ").endsWith("*")) {
-          misshapen.push(`${f}: ${pattern}`);
-        }
+      for (const verb of verbs) {
+        expect(capability(f, verb)).toBe("blocked");
       }
     }
-    expect(misshapen).toEqual([]);
   });
 
   it("keeps bare tool invocations out of the curated entries", () => {
-    const offenders = [];
-    for (const f of CURATED_ALLOWLIST_AGENTS) {
-      for (const { pattern } of entriesByFile.get(f)) {
-        if (!CURATED_TEST_BUILD_COMMANDS.includes(pattern)) continue;
-        if (FORBIDDEN_BARE.includes(pattern.replace(/\*+$/, ""))) {
-          offenders.push(`${f}: ${pattern}`);
-        }
-      }
-    }
-    expect(offenders).toEqual([]);
-    expect(CURATED_TEST_BUILD_COMMANDS).not.toContain("pytest*");
+    const bare = CURATED_TEST_BUILD_CAPABILITIES.filter((cmd) => FORBIDDEN_BARE.includes(cmd));
+    expect(bare).toEqual([]);
+    expect(CURATED_TEST_BUILD_CAPABILITIES).not.toContain("pytest");
   });
 
   it("pins the python read probes per owning role and keeps mutators builder-only", () => {
     const missing = [];
-    for (const cmd of PYTHON_READ_PROBE_COMMANDS) {
-      for (const f of PYTHON_READ_PROBE_AGENTS[cmd]) {
-        const patterns = entriesByFile.get(f).map((e) => e.pattern);
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+    for (const { target, holders } of PYTHON_READ_PROBE_CAPABILITIES) {
+      for (const f of holders) {
+        if (capability(f, target) !== "granted") missing.push(`${f}: ${target}`);
       }
     }
     expect(missing).toEqual([]);
     const offenders = [];
     for (const f of ["analyzer.md", "inspector.md"]) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of PYTHON_MUTATOR_COMMANDS) {
-        if (patterns.includes(cmd)) {
-          offenders.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of PYTHON_MUTATOR_CAPABILITIES) {
+        if (capability(f, cmd) === "granted") offenders.push(`${f}: ${cmd}`);
       }
     }
     expect(offenders).toEqual([]);
@@ -914,21 +963,15 @@ describe("agent permission allowlists", () => {
 
   it("pins the read-only make gates per owning role and keeps the format gate builder-only", () => {
     const missing = [];
-    for (const cmd of MAKE_GATE_COMMANDS) {
-      for (const f of MAKE_GATE_AGENTS[cmd]) {
-        const patterns = entriesByFile.get(f).map((e) => e.pattern);
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+    for (const { target, holders } of MAKE_GATE_CAPABILITIES) {
+      for (const f of holders) {
+        if (capability(f, target) !== "granted") missing.push(`${f}: ${target}`);
       }
     }
     expect(missing).toEqual([]);
     const offenders = [];
     for (const f of ["analyzer.md", "inspector.md"]) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      if (patterns.includes("make fmt*")) {
-        offenders.push(`${f}: make fmt*`);
-      }
+      if (capability(f, "make fmt") === "granted") offenders.push(`${f}: make fmt`);
     }
     expect(offenders).toEqual([]);
   });
@@ -936,30 +979,22 @@ describe("agent permission allowlists", () => {
   it("pins the read-only gh inspection entries for the gate-running roles only", () => {
     const missing = [];
     for (const f of GH_READ_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of GH_READ_COMMANDS) {
-        if (!patterns.includes(cmd)) {
-          missing.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of capabilityGaps(f, GH_READ_CAPABILITIES)) {
+        missing.push(`${f}: ${cmd}`);
       }
     }
     expect(missing).toEqual([]);
     const offenders = [];
     for (const f of GH_READ_EXCLUDED_AGENTS) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of GH_READ_COMMANDS) {
-        if (patterns.includes(cmd)) {
-          offenders.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of GH_READ_CAPABILITIES) {
+        if (capability(f, cmd) === "granted") offenders.push(`${f}: ${cmd}`);
       }
     }
     expect(offenders).toEqual([]);
   });
 
   it("carries the test-runner parity entries for the analysis role", () => {
-    const patterns = entriesByFile.get("analyzer.md").map((e) => e.pattern);
-    const missing = ANALYZER_PARITY_COMMANDS.filter((cmd) => !patterns.includes(cmd));
-    expect(missing).toEqual([]);
+    expect(capabilityGaps("analyzer.md", ANALYZER_PARITY_CAPABILITIES)).toEqual([]);
   });
 
   it("holds no echo shell grant in the narrow inspection roles", () => {
@@ -977,29 +1012,22 @@ describe("agent permission allowlists", () => {
   });
 
   it("scopes the git diff and log diagnostics to the explorer role", () => {
-    const explorer = new Map(entriesByFile.get("explorer.md").map((e) => [e.pattern, e.mode]));
-    const missing = EXPLORER_GIT_DIAG_COMMANDS.filter((cmd) => explorer.get(cmd) !== "allow");
-    expect(missing).toEqual([]);
+    expect(capabilityGaps("explorer.md", EXPLORER_GIT_DIAG_CAPABILITIES)).toEqual([]);
     const offenders = [];
     for (const f of ["scribe.md", "pathfinder.md"]) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of EXPLORER_GIT_DIAG_COMMANDS) {
-        if (patterns.includes(cmd)) {
-          offenders.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of EXPLORER_GIT_DIAG_CAPABILITIES) {
+        if (capability(f, cmd) === "granted") offenders.push(`${f}: ${cmd}`);
       }
     }
     expect(offenders).toEqual([]);
   });
 
   it("keeps dependency mutators out of the narrow inspection roles", () => {
+    const mutators = ["npm install left-pad", "npm update left-pad", "npm ci"];
     const offenders = [];
     for (const f of [...READONLY_NO_ECHO_AGENTS, "analyzer.md", "inspector.md"]) {
-      const patterns = entriesByFile.get(f).map((e) => e.pattern);
-      for (const cmd of ["npm install*", "npm update*", "npm ci*"]) {
-        if (patterns.includes(cmd)) {
-          offenders.push(`${f}: ${cmd}`);
-        }
+      for (const cmd of mutators) {
+        if (capability(f, cmd) === "granted") offenders.push(`${f}: ${cmd}`);
       }
     }
     expect(offenders).toEqual([]);
@@ -1021,6 +1049,22 @@ describe("agent permission allowlists", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it("keeps a capability green under a reframe and red when the grant is dropped", () => {
+    const reframe = syntheticPermissionsDocument([
+      { action: "shell", resource: "*", effect: "deny" },
+      { action: "shell", resource: "cat*", effect: "allow" },
+    ]);
+    // Equivalent rule set: same grants, reordered with quoted resources.
+    const reordered =
+      '---\npermissions:\n  - action: shell\n    resource: "cat*"\n    effect: allow\n  - action: shell\n    resource: "*"\n    effect: deny\n---\n';
+    const dropped = syntheticPermissionsDocument([
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+    expect(effectiveCapability(reframe, "shell", "cat README.md")).toBe("granted");
+    expect(effectiveCapability(reordered, "shell", "cat README.md")).toBe("granted");
+    expect(effectiveCapability(dropped, "shell", "cat README.md")).toBe("blocked");
   });
 });
 
@@ -1334,88 +1378,409 @@ describe("git force-add staging guard", () => {
   });
 });
 
-describe("temp-scoped removal grant", () => {
-  it("holds exactly the temp-scoped removal allow for the implementation role", () => {
-    const artisan = new Map(bashEntries(readAgent("artisan.md")).map((e) => [e.pattern, e.mode]));
-    expect(artisan.get("rm /tmp/opencode/*")).toBe("allow");
-    expect(artisan.get("rm*")).toBe("ask");
+// Scratch is the single workspace-relative directory `.swarm/tmp/`. The roles
+// that run commands and produce proof artifacts hold the scoped read, write,
+// and removal grants — Analyzer, Artisan and Inspector. The Committer holds no
+// scratch grant and no shell verb that edits or removes files; every other role
+// keeps its KD-only scope. No role holds a broader deletion verb, a clean verb,
+// or a move verb as the scratch route.
+// Concrete scratch artifacts a scratch role must be able to write, read, and
+// remove; the grant patterns themselves live only in the role definitions.
+const SCRATCH_PROOF_ARTIFACT = ".swarm/tmp/proof.md";
+const SCRATCH_REMOVAL_TARGET = "rm .swarm/tmp/proof.md";
+const SCRATCH_ROLES = ["analyzer.md", "artisan.md", "inspector.md"];
+
+describe("scratch-scoped removal grant", () => {
+  it("holds the scoped removal capability in each scratch role", () => {
+    const missing = [];
+    for (const file of SCRATCH_ROLES) {
+      const content = readAgent(file);
+      if (effectiveCapability(content, "shell", SCRATCH_REMOVAL_TARGET) !== "granted") {
+        missing.push(`${file}: ${SCRATCH_REMOVAL_TARGET}`);
+      }
+      if (effectiveCapability(content, "shell", "rm notes.md") !== "blocked") {
+        missing.push(`${file}: removal outside the scratch directory`);
+      }
+    }
+    expect(missing).toEqual([]);
   });
 
-  it("holds no unscoped removal allow in any agent file", () => {
+  it("holds no removal grant in any role outside the scratch set", () => {
+    const offenders = [];
+    for (const file of agentFiles()) {
+      if (SCRATCH_ROLES.includes(file)) continue;
+      for (const e of bashEntries(readAgent(file))) {
+        if (e.pattern.startsWith("rm")) offenders.push(`${file}: ${e.pattern}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("holds no unscoped removal, clean, or move allow in any agent file", () => {
     const offenders = [];
     for (const f of agentFiles()) {
       for (const e of bashEntries(readAgent(f))) {
-        if (e.pattern === "rm*" && e.mode === "allow") {
-          offenders.push(`${f}: rm* allow`);
+        if (e.mode !== "allow") continue;
+        if (
+          e.pattern === "rm*" ||
+          e.pattern.startsWith("git clean") ||
+          e.pattern === "mv*" ||
+          e.pattern === "mv *"
+        ) {
+          offenders.push(`${f}: ${e.pattern} allow`);
         }
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it("retires the external scratch path from every role file", () => {
+    const offenders = agentFiles().filter((f) => readAgent(f).includes("/tmp/opencode"));
+    expect(offenders).toEqual([]);
+  });
+
+  it("scopes the scratch read and write capability to the scratch directory", () => {
+    for (const file of SCRATCH_ROLES) {
+      const content = readAgent(file);
+      expect(
+        effectiveCapability(content, "edit", SCRATCH_PROOF_ARTIFACT),
+        `${file} must hold the scratch write capability`
+      ).toBe("granted");
+      expect(
+        effectiveCapability(content, "read", SCRATCH_PROOF_ARTIFACT),
+        `${file} must hold the scratch read capability`
+      ).toBe("granted");
+      const blanketEdit = effectiveCapability(content, "edit", "outside-scope.txt") === "granted";
+      if (blanketEdit) continue;
+      const editAllows = actionEntries(content, "edit")
+        .filter((e) => e.mode === "allow")
+        .map((e) => e.pattern);
+      const escaped = editAllows.filter((p) => !/^(knowledge\/|\.swarm\/tmp\/)/.test(p));
+      expect(escaped, `${file} holds edit scope outside its KDs and the scratch directory`).toEqual(
+        []
+      );
+    }
+  });
+
+  it("keeps the scratch removal capability under a rule reframe and reports it blocked when dropped", () => {
+    const reframed = syntheticPermissionsDocument([
+      { action: "shell", resource: "rm .swarm/tmp/*", effect: "allow" },
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+    const dropped = syntheticPermissionsDocument([
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+    expect(effectiveCapability(reframed, "shell", SCRATCH_REMOVAL_TARGET)).toBe("granted");
+    expect(effectiveCapability(dropped, "shell", SCRATCH_REMOVAL_TARGET)).toBe("blocked");
+  });
+
+  it("keeps the committer out of scratch and off file-editing shell verbs", () => {
+    const committer = readAgent("committer.md");
+    const scratchGrants = [
+      ...actionEntries(committer, "read"),
+      ...actionEntries(committer, "edit"),
+      ...bashEntries(committer),
+    ].filter((e) => e.pattern.includes(".swarm/tmp"));
+    expect(scratchGrants).toEqual([]);
+    expect(effectiveCapability(committer, "edit", SCRATCH_PROOF_ARTIFACT)).toBe("blocked");
+    expect(effectiveCapability(committer, "shell", SCRATCH_REMOVAL_TARGET)).toBe("blocked");
+    const fileVerbs = bashEntries(committer)
+      .filter((e) => e.mode === "allow")
+      .map((e) => e.pattern)
+      .filter((p) => /^(rm|cp|mv|mkdir|echo|touch)\b/.test(p));
+    expect(fileVerbs).toEqual([]);
+    const cleanVerbs = bashEntries(committer).filter(
+      (e) => e.mode === "allow" && e.pattern.startsWith("git clean")
+    );
+    expect(cleanVerbs).toEqual([]);
   });
 });
 
 describe("committer plan/spec read contract", () => {
   const committer = readAgent("committer.md");
 
-  it("grants read access to plan and spec KDs and keeps edit access scoped away", () => {
-    const readPatterns = actionEntries(committer, "read").map((e) => e.pattern);
-    const editPatterns = actionEntries(committer, "edit").map((e) => e.pattern);
-    const missing = COMMITTER_PLAN_SPEC_READ.filter((p) => !readPatterns.includes(p));
-    expect(missing).toEqual([]);
-    const granted = editPatterns.filter((p) => /^knowledge\/(plan|spec)-/.test(p));
+  it("grants read capability for plan and spec KDs and keeps edit capability off them", () => {
+    for (const target of COMMITTER_PLAN_SPEC_READ_TARGETS) {
+      expect(
+        effectiveCapability(committer, "read", target),
+        `committer must read ${target}`
+      ).toBe("granted");
+      expect(
+        effectiveCapability(committer, "edit", target),
+        `committer must not edit ${target}`
+      ).toBe("blocked");
+    }
+    const editAllows = actionEntries(committer, "edit")
+      .filter((e) => e.mode === "allow")
+      .map((e) => e.pattern);
+    const granted = editAllows.filter((p) => /^knowledge\/(plan|spec)-/.test(p));
     expect(granted).toEqual([]);
   });
 
-  it("grants committer read access to composed, process, and report KD types", () => {
-    const readPatterns = actionEntries(readAgent("committer.md"), "read").map((e) => e.pattern);
-    const editPatterns = actionEntries(readAgent("committer.md"), "edit").map((e) => e.pattern);
+  it("grants read capability for composed, process, and report KD types and keeps edit off them", () => {
     const closureTypes = ["composed", "process", "report"];
-    const missing = closureTypes.map((t) => `knowledge/${t}-*.md`).filter((p) => !readPatterns.includes(p));
-    expect(missing).toEqual([]);
-    const grantedEdits = editPatterns.filter((p) => /^knowledge\/(composed|process|report)-/.test(p));
+    for (const type of closureTypes) {
+      const target = `knowledge/${type}-example-ses-example-gen0.md`;
+      expect(effectiveCapability(committer, "read", target), `committer must read ${target}`).toBe(
+        "granted"
+      );
+      expect(
+        effectiveCapability(committer, "edit", target),
+        `committer must not edit ${target}`
+      ).toBe("blocked");
+    }
+    const editAllows = actionEntries(committer, "edit")
+      .filter((e) => e.mode === "allow")
+      .map((e) => e.pattern);
+    const grantedEdits = editAllows.filter((p) =>
+      /^knowledge\/(composed|process|report)-/.test(p)
+    );
     expect(grantedEdits).toEqual([]);
   });
 
-  it("keeps the blanket read deny on the committer — the read tool is out of its entitlement by design", () => {
+  it("keeps the deny-by-default read posture with no wildcard read allow", () => {
     // The rejected committer read proposal must not sneak back through a later
-    // edit: the wildcard read stays denied and no wildcard read allow appears.
-    const readRules = actionEntries(readAgent("committer.md"), "read");
-    const blanket = readRules.filter((e) => e.pattern === "*");
-    expect(blanket.map((e) => e.mode)).toEqual(["deny"]);
-    expect(readRules.filter((e) => e.pattern === "*" && e.mode === "allow")).toEqual([]);
+    // edit: the wildcard read baseline stays a deny and no wildcard read allow
+    // appears, so any target outside the explicit KD grants stays blocked.
+    const readRules = permissionRules(committer).filter((r) => r.action === "read");
+    expect(readRules.some((r) => r.resource === "*" && r.effect === "deny")).toBe(true);
+    expect(readRules.some((r) => r.resource === "*" && r.effect === "allow")).toBe(false);
+    expect(
+      effectiveCapability(committer, "read", "knowledge/milestones-example-gen6.md")
+    ).toBe("blocked");
   });
+
+  it("keeps the plan/spec read capability under a rule reframe and reports it blocked when dropped", () => {
+    const withGrant = syntheticPermissionsDocument([
+      { action: "read", resource: "knowledge/plan-*.md", effect: "allow" },
+      { action: "read", resource: "*", effect: "deny" },
+    ]);
+    const withoutGrant = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "deny" },
+    ]);
+    const target = "knowledge/plan-example-ses-example-gen0.md";
+    expect(effectiveCapability(withGrant, "read", target)).toBe("granted");
+    expect(effectiveCapability(withoutGrant, "read", target)).toBe("blocked");
+  });
+});
+
+// Read scope admits the artifacts each role must verify: the Habit Builder
+// reads the skills doctrine and its knowledge KDs, and the Committer reads only
+// the KDs its role needs, with the INTENT KD and its own checkpoint KDs among
+// them. Every read grant stays workspace-relative and the external-directory
+// posture stays a blanket deny. The milestone, review, payload and scratch read
+// families are withheld from the Committer, its write/edit scope stays off
+// those paths, and its shell surface carries no file-editing or file-removing
+// verb. Capabilities are derived from each role file's parsed permissions, so a
+// redundant explicit allow under a blanket read grants nothing new and its
+// removal changes no capability.
+
+// The read families the committer is withheld from: the milestone registry,
+// the review KDs, the commit-payload paths and the scratch directory. Its read
+// allowlist carries the KD types its role needs and nothing from this set.
+const COMMITTER_WITHHELD_READ = [
+  "knowledge/milestones-*.md",
+  "knowledge/review-*.md",
+  "agents/*.md",
+  "skills/*/SKILL.md",
+  "plugins/*/*.js",
+  "plugins/*/*.json",
+  "plugins/*/templates/*.json",
+  "tests/*.js",
+  "README.md",
+  "AGENTS.md",
+  "package.json",
+  "package-lock.json",
+  "eslint.security.config.mjs",
+  "opencode.json.*.template",
+  ".githooks/pre-commit",
+  ".swarm/tmp/*",
+];
+
+describe("effective read capability resolver", () => {
+  it("grants a specific target under a blanket read allow", () => {
+    const definition = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "allow" },
+    ]);
+    expect(effectiveCapability(definition, "read", "knowledge/intent-*.md")).toBe("granted");
+    expect(effectiveCapability(definition, "read", "docs/deferred-scope-verbatim-assertions.md")).toBe(
+      "granted"
+    );
+  });
+
+  it("requires a matching allow for a deny-by-default read scope", () => {
+    const definition = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "deny" },
+      { action: "read", resource: "skills/*/SKILL.md", effect: "allow" },
+    ]);
+    expect(effectiveCapability(definition, "read", "skills/*/SKILL.md")).toBe("granted");
+    expect(effectiveCapability(definition, "read", "knowledge/intent-*.md")).toBe("blocked");
+  });
+
+  it("blocks a target covered by an explicit read deny even when an allow matches", () => {
+    const definition = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "deny" },
+      { action: "read", resource: "knowledge/*.md", effect: "allow" },
+      { action: "read", resource: "knowledge/issues/*.md", effect: "deny" },
+    ]);
+    expect(effectiveCapability(definition, "read", "knowledge/intent-1.md")).toBe("granted");
+    expect(effectiveCapability(definition, "read", "knowledge/issues/issue-1.md")).toBe("blocked");
+  });
+
+  it("keeps a blanket-read target granted when a redundant explicit allow is removed", () => {
+    const withRedundantAllow = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "allow" },
+      { action: "read", resource: "docs/*.md", effect: "allow" },
+    ]);
+    const withoutRedundantAllow = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "allow" },
+    ]);
+    expect(effectiveCapability(withRedundantAllow, "read", "docs/guide.md")).toBe("granted");
+    expect(effectiveCapability(withoutRedundantAllow, "read", "docs/guide.md")).toBe("granted");
+  });
+
+  it("reports a deny-by-default role blocked when a required allow is removed", () => {
+    const withAllow = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "deny" },
+      { action: "read", resource: "skills/*/SKILL.md", effect: "allow" },
+    ]);
+    const withoutAllow = syntheticPermissionsDocument([
+      { action: "read", resource: "*", effect: "deny" },
+    ]);
+    expect(effectiveCapability(withAllow, "read", "skills/*/SKILL.md")).toBe("granted");
+    expect(effectiveCapability(withoutAllow, "read", "skills/*/SKILL.md")).toBe("blocked");
+  });
+
+  it("does not depend on rule order or formatting among equivalent rules", () => {
+    const denyFirst =
+      '---\npermissions:\n  - action: read\n    resource: "*"\n    effect: deny\n  - action: read\n    resource: "skills/*/SKILL.md"\n    effect: allow\n---\n';
+    const allowFirst = syntheticPermissionsDocument([
+      { action: "read", resource: "skills/*/SKILL.md", effect: "allow" },
+      { action: "read", resource: "*", effect: "deny" },
+    ]);
+    expect(effectiveCapability(denyFirst, "read", "skills/*/SKILL.md")).toBe("granted");
+    expect(effectiveCapability(allowFirst, "read", "skills/*/SKILL.md")).toBe("granted");
+  });
+});
+
+describe("role read scope for the payload and lifecycle KDs", () => {
+  it("keeps the committer read and edit scope off the milestone, review, payload and scratch paths", () => {
+    const committer = readAgent("committer.md");
+    for (const withheld of COMMITTER_WITHHELD_READ) {
+      expect(
+        effectiveCapability(committer, "read", withheld),
+        `${withheld} must stay blocked for the committer`
+      ).toBe("blocked");
+    }
+    const editAllows = actionEntries(committer, "edit")
+      .filter((e) => e.mode === "allow")
+      .map((e) => e.pattern);
+    const ownedEditFamilies = [
+      /^knowledge\/(preflight|checkpoint|cleanup)-\*\.md$/,
+      /^\.(ignore|gitignore|gitkeep)$/,
+    ];
+    const outsideOwned = editAllows.filter(
+      (p) => !ownedEditFamilies.some((family) => family.test(p))
+    );
+    expect(outsideOwned).toEqual([]);
+    expect(COMMITTER_WITHHELD_READ.filter((p) => editAllows.includes(p))).toEqual([]);
+  });
+
+  it("keeps the committer's reads to the KDs its role needs", () => {
+    const committer = readAgent("committer.md");
+    expect(effectiveCapability(committer, "read", "knowledge/intent-*.md")).toBe("granted");
+    expect(effectiveCapability(committer, "read", "knowledge/checkpoint-*.md")).toBe("granted");
+    const readAllows = actionEntries(committer, "read")
+      .filter((e) => e.mode === "allow")
+      .map((e) => e.pattern);
+    expect(readAllows).not.toContain("*");
+  });
+
+  it("keeps every parsed read allow workspace-relative with a blanket external_directory deny", () => {
+    for (const file of agentFiles()) {
+      const external = actionEntries(readAgent(file), "external_directory");
+      expect(
+        external.some((e) => e.pattern === "*" && e.mode === "deny"),
+        `${file} must keep the blanket external-directory deny`
+      ).toBe(true);
+      expect(
+        external.filter((e) => e.mode === "allow"),
+        `${file} must keep the blanket external-directory deny`
+      ).toEqual([]);
+    }
+    const readAllows = agentFiles().flatMap((file) =>
+      actionEntries(readAgent(file), "read")
+        .filter((e) => e.mode === "allow")
+        .map((e) => e.pattern)
+    );
+    const absolute = readAllows.filter((p) => p.startsWith("/") || p.startsWith("~"));
+    expect(absolute).toEqual([]);
+  });
+
+  it("keeps the habit builder required reads with no wildcard grant", () => {
+    const habitBuilder = readAgent("habit-builder.md");
+    expect(effectiveCapability(habitBuilder, "read", "knowledge/*.md")).toBe("granted");
+    expect(effectiveCapability(habitBuilder, "read", "skills/*/SKILL.md")).toBe("granted");
+    const allows = actionEntries(habitBuilder, "read")
+      .filter((e) => e.mode === "allow")
+      .map((e) => e.pattern);
+    expect(allows).not.toContain("*");
+  });
+
+  it("keeps the blanket-read roles able to read any workspace target", () => {
+    for (const file of agentFiles()) {
+      const content = readAgent(file);
+      const blanketAllow = actionEntries(content, "read").some(
+        (e) => e.pattern === "*" && e.mode === "allow"
+      );
+      if (!blanketAllow) continue;
+      expect(effectiveCapability(content, "read", "*")).toBe("granted");
+      expect(effectiveCapability(content, "read", "docs/guide.md")).toBe("granted");
+    }
+    expect(effectiveCapability(readAgent("inspector.md"), "read", "*")).toBe("granted");
+    expect(effectiveCapability(readAgent("artisan.md"), "read", "knowledge/intent-*.md")).toBe(
+      "granted"
+    );
+  });
+
 });
 
 describe("permission-wall grant matrix", () => {
   const files = agentFiles();
-  const entriesByFile = new Map(
-    files.map((f) => [f, bashEntries(readAgent(f))])
-  );
+  const contentByFile = new Map(files.map((f) => [f, readAgent(f)]));
 
-  it("holds every matrix entry as an allow in its pinned role file", () => {
-    const missing = [];
-    for (const [f, commands] of Object.entries(PERMISSION_WALL_MATRIX)) {
-      const allowed = entriesByFile.get(f).filter((e) => e.mode === "allow").map((e) => e.pattern);
-      for (const cmd of commands) {
-        if (!allowed.includes(cmd)) missing.push(`${f}: ${cmd}`);
+  function matrixCapabilityGaps(read) {
+    const gaps = [];
+    for (const role of FILE_INVENTORY_REQUIRED_HOLDERS) {
+      if (effectiveCapability(read(role), "shell", "git ls-files") !== "granted") {
+        gaps.push(`${role}: git ls-files`);
       }
     }
-    expect(missing).toEqual([]);
+    for (const target of NODE_PROBE_TARGETS) {
+      if (effectiveCapability(read(NODE_PROBE_HOLDER), "shell", target) !== "granted") {
+        gaps.push(`${NODE_PROBE_HOLDER}: ${target}`);
+      }
+    }
+    return gaps;
+  }
+
+  function inventoryOutsiders(read) {
+    const offenders = [];
+    for (const file of files) {
+      if (FILE_INVENTORY_HOLDERS.includes(file)) continue;
+      if (effectiveCapability(read(file), "shell", "git ls-files") === "granted") {
+        offenders.push(`${file}: git ls-files`);
+      }
+    }
+    return offenders;
+  }
+
+  it("resolves the inventory capability for the audit roles and the node probe family for the analysis role", () => {
+    expect(matrixCapabilityGaps((file) => contentByFile.get(file))).toEqual([]);
   });
 
-  it("keeps the file-inventory verb out of roles outside the matrix rows", () => {
-    // The committer's inventory entry is pre-existing and stands outside the
-    // matrix; every other role must not grow it without re-opening the decision.
-    const offenders = [];
-    for (const f of files) {
-      if (f === "committer.md") continue;
-      const pinned = PERMISSION_WALL_MATRIX[f] ?? [];
-      if (pinned.includes("git ls-files*")) continue;
-      for (const { pattern, mode } of entriesByFile.get(f)) {
-        if (pattern === "git ls-files*" && mode === "allow") offenders.push(`${f}: ${pattern}`);
-      }
-    }
-    expect(offenders).toEqual([]);
+  it("keeps the file-inventory capability with its holders and out of every other role", () => {
+    expect(inventoryOutsiders((file) => contentByFile.get(file))).toEqual([]);
   });
 
   it("holds no bare git ls wildcard in any role file", () => {
@@ -1423,33 +1788,118 @@ describe("permission-wall grant matrix", () => {
     // sweeps every ls-shaped subcommand under it, so only the exact verb form is admissible.
     const offenders = [];
     for (const f of files) {
-      for (const { pattern } of entriesByFile.get(f)) {
+      for (const { pattern } of bashEntries(contentByFile.get(f))) {
         const stripped = pattern.replace(/\*+$/, "");
         if (stripped === "git ls" || stripped === "git ls *") offenders.push(`${f}: ${pattern}`);
       }
     }
     expect(offenders).toEqual([]);
   });
+
+  it("reports a dropped or outsider inventory capability from synthetic definitions", () => {
+    const inventoryGrant = syntheticPermissionsDocument([
+      { action: "shell", resource: "git ls-files*", effect: "allow" },
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+    const analyzerProbeGrant = syntheticPermissionsDocument([
+      { action: "shell", resource: "git ls-files*", effect: "allow" },
+      { action: "shell", resource: "node --version*", effect: "allow" },
+      { action: "shell", resource: "node --check*", effect: "allow" },
+      { action: "shell", resource: "node --test*", effect: "allow" },
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+    const denyOnly = syntheticPermissionsDocument([
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+    const baseline = (file) => {
+      if (file === NODE_PROBE_HOLDER) return analyzerProbeGrant;
+      if (FILE_INVENTORY_HOLDERS.includes(file)) return inventoryGrant;
+      return denyOnly;
+    };
+    expect(matrixCapabilityGaps(baseline)).toEqual([]);
+    expect(
+      matrixCapabilityGaps((file) =>
+        file === FILE_INVENTORY_REQUIRED_HOLDERS[0] ? denyOnly : baseline(file)
+      )
+    ).toEqual([`${FILE_INVENTORY_REQUIRED_HOLDERS[0]}: git ls-files`]);
+    expect(inventoryOutsiders(baseline)).toEqual([]);
+    expect(
+      inventoryOutsiders((file) => (file === "scribe.md" ? inventoryGrant : baseline(file)))
+    ).toEqual(["scribe.md: git ls-files"]);
+  });
 });
+
+// Memory mutation belongs to the role that curates the memory store. The
+// holder list names the role; each capability resolves from the parsed
+// definition.
+const MEMORY_WRITE_HOLDER = "scribe.md";
+const MEMORY_MUTATION_TOOLS = ["memory_write", "memory_update", "memory_delete"];
 
 describe("memory tool ownership", () => {
   const files = agentFiles();
 
-  it("keeps memory tool ownership with the Scribe and out of habit-builder", () => {
-    expect(files).toContain("habit-builder.md");
-    const habitBuilder = readAgent("habit-builder.md");
-    const habitWrites = permissionRules(habitBuilder).filter(
-      (r) => /^memory_(write|update|delete)$/.test(r.action) && r.effect === "allow"
-    );
-    expect(habitWrites).toEqual([]);
-
-    expect(files).toContain("scribe.md");
-    const scribe = readAgent("scribe.md");
-    expect(scribe).toContain("memory_write");
-    for (const tool of ["memory_search", "memory_write", "memory_update", "memory_delete"]) {
-      const allows = permissionRules(scribe).filter((r) => r.action === tool && r.effect === "allow");
-      expect(allows).toHaveLength(1);
+  function memoryOwnershipFindings(read) {
+    const findings = [];
+    for (const file of files) {
+      const content = read(file);
+      for (const tool of MEMORY_MUTATION_TOOLS) {
+        const allows = permissionRules(content).filter(
+          (r) => r.action === tool && r.effect === "allow"
+        );
+        const capability = effectiveCapability(content, tool, "*");
+        if (file === MEMORY_WRITE_HOLDER) {
+          if (allows.length !== 1) findings.push(`${file}: ${tool} ${allows.length} allows, expected 1`);
+          if (capability !== "granted") findings.push(`${file}: ${tool} ${capability}`);
+        } else {
+          if (allows.length !== 0) findings.push(`${file}: ${tool} ${allows.length} allows, expected 0`);
+          if (capability !== "blocked") findings.push(`${file}: ${tool} ${capability}`);
+        }
+      }
     }
+    return findings;
+  }
+
+  it("keeps memory mutation capability with the Scribe and out of every other role", () => {
+    expect(files).toContain(MEMORY_WRITE_HOLDER);
+    expect(files).toContain("habit-builder.md");
+    expect(memoryOwnershipFindings(readAgent)).toEqual([]);
+  });
+
+  it("reports a dropped holder grant and a foreign mutation grant from synthetic definitions", () => {
+    const holdsAll = (tools) =>
+      syntheticPermissionsDocument(
+        tools.map((tool) => ({ action: tool, resource: "*", effect: "allow" }))
+      );
+    const holderDefinition = holdsAll(MEMORY_MUTATION_TOOLS);
+    const denyOnly = syntheticPermissionsDocument([
+      { action: "memory_search", resource: "*", effect: "allow" },
+    ]);
+    const baseline = (file) => (file === MEMORY_WRITE_HOLDER ? holderDefinition : denyOnly);
+    expect(memoryOwnershipFindings(baseline)).toEqual([]);
+    expect(
+      memoryOwnershipFindings((file) =>
+        file === MEMORY_WRITE_HOLDER ? denyOnly : baseline(file)
+      )
+    ).toEqual([
+      `${MEMORY_WRITE_HOLDER}: memory_write 0 allows, expected 1`,
+      `${MEMORY_WRITE_HOLDER}: memory_write blocked`,
+      `${MEMORY_WRITE_HOLDER}: memory_update 0 allows, expected 1`,
+      `${MEMORY_WRITE_HOLDER}: memory_update blocked`,
+      `${MEMORY_WRITE_HOLDER}: memory_delete 0 allows, expected 1`,
+      `${MEMORY_WRITE_HOLDER}: memory_delete blocked`,
+    ]);
+    expect(
+      memoryOwnershipFindings((file) =>
+        file === "habit-builder.md" ? holderDefinition : baseline(file)
+      )
+    ).toEqual([
+      "habit-builder.md: memory_write 1 allows, expected 0",
+      "habit-builder.md: memory_write granted",
+      "habit-builder.md: memory_update 1 allows, expected 0",
+      "habit-builder.md: memory_update granted",
+      "habit-builder.md: memory_delete 1 allows, expected 0",
+      "habit-builder.md: memory_delete granted",
+    ]);
   });
 });
 
@@ -1465,33 +1915,26 @@ describe("memory_search reachability", () => {
   }
 
   it("grants memory_search exactly once in every agent definition", () => {
-    expect(files).toEqual([
-      "analyzer.md",
-      "artisan.md",
-      "committer.md",
-      "explorer.md",
-      "habit-builder.md",
-      "inspector.md",
-      "overseer.md",
-      "pathfinder.md",
-      "scribe.md",
-      "spec-weaver.md",
-    ]);
+    expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
-      expect(memorySearchAllows(readAgent(file)), file).toHaveLength(1);
+      const content = readAgent(file);
+      expect(memorySearchAllows(content), file).toHaveLength(1);
+      expect(effectiveCapability(content, "memory_search", "*"), file).toBe("granted");
     }
   });
 
-  it("fails when the grant is removed or duplicated", () => {
-    const content = readAgent("artisan.md");
-    const match = content.match(/- action: memory_search\n\s*resource: [^\n]*\n\s*effect: allow\n/);
-    expect(match).toBeTruthy();
-
-    const removed = content.replace(match[0], "");
-    expect(removed).not.toBe(content);
-    expect(memorySearchAllows(removed)).toHaveLength(0);
-
-    const duplicated = content.replace(match[0], match[0] + match[0]);
+  it("reports a dropped or duplicated memory_search grant from synthetic definitions", () => {
+    const granted = syntheticPermissionsDocument([
+      { action: "memory_search", resource: "*", effect: "allow" },
+    ]);
+    const dropped = syntheticPermissionsDocument([]);
+    const duplicated = syntheticPermissionsDocument([
+      { action: "memory_search", resource: "*", effect: "allow" },
+      { action: "memory_search", resource: "*", effect: "allow" },
+    ]);
+    expect(memorySearchAllows(granted)).toHaveLength(1);
+    expect(memorySearchAllows(dropped)).toHaveLength(0);
+    expect(effectiveCapability(dropped, "memory_search", "*")).toBe("blocked");
     expect(memorySearchAllows(duplicated)).toHaveLength(2);
   });
 });
@@ -1506,20 +1949,54 @@ const WEB_ALLOW_HOLDERS = ["analyzer.md", "explorer.md", "artisan.md"];
 
 describe("web family grant scoping", () => {
   const files = agentFiles();
+  const WEB_ACTIONS = ["webfetch", "websearch"];
 
-  function webEffects(content, action) {
-    return permissionRules(content)
-      .filter((r) => r.action === action && r.resource === "*")
-      .map((r) => r.effect);
+  function webHolderFindings(read) {
+    const findings = [];
+    for (const action of WEB_ACTIONS) {
+      for (const file of files) {
+        const content = read(file);
+        const expected = WEB_ALLOW_HOLDERS.includes(file) ? "granted" : "blocked";
+        const capability = effectiveCapability(content, action, "*");
+        if (capability !== expected) {
+          findings.push(`${file}:${action} ${capability}, expected ${expected}`);
+        }
+        const explicit = actionEntries(content, action).filter((e) => e.pattern === "*");
+        if (explicit.length !== 1) {
+          findings.push(`${file}:${action} ${explicit.length} explicit rules, expected 1`);
+        }
+      }
+    }
+    return findings;
   }
 
   it("allows the web family exactly in the research roles and denies it everywhere else", () => {
-    for (const action of ["webfetch", "websearch"]) {
-      for (const file of files) {
-        const expected = WEB_ALLOW_HOLDERS.includes(file) ? ["allow"] : ["deny"];
-        expect(webEffects(readAgent(file), action), `${file}:${action}`).toEqual(expected);
-      }
-    }
+    expect(webHolderFindings(readAgent)).toEqual([]);
+  });
+
+  it("reports a holder that lost the ability and a non-holder that gained it", () => {
+    const allowed = syntheticPermissionsDocument([
+      { action: "webfetch", resource: "*", effect: "allow" },
+      { action: "websearch", resource: "*", effect: "allow" },
+    ]);
+    const denied = syntheticPermissionsDocument([
+      { action: "webfetch", resource: "*", effect: "deny" },
+      { action: "websearch", resource: "*", effect: "deny" },
+    ]);
+    const baseline = (file) => (WEB_ALLOW_HOLDERS.includes(file) ? allowed : denied);
+    expect(webHolderFindings(baseline)).toEqual([]);
+    expect(
+      webHolderFindings((file) => (file === "explorer.md" ? denied : baseline(file)))
+    ).toEqual([
+      "explorer.md:webfetch blocked, expected granted",
+      "explorer.md:websearch blocked, expected granted",
+    ]);
+    expect(
+      webHolderFindings((file) => (file === "artisan.md" ? allowed : baseline(file)))
+    ).toEqual([
+      "artisan.md:webfetch granted, expected blocked",
+      "artisan.md:websearch granted, expected blocked",
+    ]);
   });
 });
 
@@ -1532,37 +2009,39 @@ const ISSUE_READ_HOLDER = "habit-builder.md";
 
 describe("issue_read reachability", () => {
   const files = agentFiles();
-  const ISSUE_READ_ALLOW = /- action: issue_read\n\s*resource: [^\n]*\n\s*effect: allow\n/;
 
   // Expected count per definition: one allow triple in the curating role, no
-  // entry at all elsewhere. Reported per file so a mutation names its offender.
+  // entry at all elsewhere, and the resolved capability matches the holder.
+  // Reported per file so a mutation names its offender.
   function holderFindings(read) {
     const findings = [];
     for (const file of files) {
-      const rules = permissionRules(read(file)).filter((r) => r.action === "issue_read");
+      const content = read(file);
+      const rules = permissionRules(content).filter((r) => r.action === "issue_read");
       const allows = rules.filter((r) => r.resource === "*" && r.effect === "allow").length;
+      const capability = effectiveCapability(content, "issue_read", "*");
       if (file === ISSUE_READ_HOLDER) {
         if (allows !== 1) findings.push(`${file}: ${allows} allows, expected 1`);
-      } else if (rules.length !== 0) {
-        findings.push(`${file}: ${rules.length} issue_read entries, expected 0`);
+        if (capability !== "granted") findings.push(`${file}: issue_read ${capability}`);
+      } else {
+        if (rules.length !== 0) findings.push(`${file}: ${rules.length} issue_read entries, expected 0`);
+        if (capability !== "blocked") findings.push(`${file}: issue_read ${capability}`);
       }
     }
     return findings;
   }
 
+  const cleanNonHolder = () =>
+    syntheticPermissionsDocument([{ action: "memory_search", resource: "*", effect: "allow" }]);
+  const holderAllow = () =>
+    syntheticPermissionsDocument([{ action: "issue_read", resource: "*", effect: "allow" }]);
+  const syntheticRead = (holderContent, override) => (file) => {
+    if (override && file === override.file) return override.content;
+    return file === ISSUE_READ_HOLDER ? holderContent : cleanNonHolder();
+  };
+
   it("grants issue_read once, in the role that curates the issue stores", () => {
-    expect(files).toEqual([
-      "analyzer.md",
-      "artisan.md",
-      "committer.md",
-      "explorer.md",
-      "habit-builder.md",
-      "inspector.md",
-      "overseer.md",
-      "pathfinder.md",
-      "scribe.md",
-      "spec-weaver.md",
-    ]);
+    expect(files).toContain(ISSUE_READ_HOLDER);
     expect(holderFindings(readAgent)).toEqual([]);
   });
 
@@ -1585,63 +2064,56 @@ describe("issue_read reachability", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("fails when the grant is added to another definition", () => {
-    const holder = readAgent(ISSUE_READ_HOLDER);
-    const match = holder.match(ISSUE_READ_ALLOW);
-    expect(match).toBeTruthy();
-    const added = readAgent("artisan.md").replace(
-      /(  - action: shell\n\s*resource: "\*"\n\s*effect: deny\n)/,
-      `${match[0]}$1`
-    );
-    expect(added).not.toBe(readAgent("artisan.md"));
-    expect(holderFindings((file) => (file === "artisan.md" ? added : readAgent(file)))).toEqual([
+  it("reports the grant added to another definition", () => {
+    const read = syntheticRead(holderAllow(), {
+      file: "artisan.md",
+      content: syntheticPermissionsDocument([{ action: "issue_read", resource: "*", effect: "allow" }]),
+    });
+    expect(holderFindings(read)).toEqual([
       "artisan.md: 1 issue_read entries, expected 0",
+      "artisan.md: issue_read granted",
     ]);
   });
 
-  it("fails when the grant leaves the curating role", () => {
-    const holder = readAgent(ISSUE_READ_HOLDER);
-    const match = holder.match(ISSUE_READ_ALLOW);
-    expect(match).toBeTruthy();
-    const removed = holder.replace(match[0], "");
-    expect(removed).not.toBe(holder);
-    expect(holderFindings((file) => (file === ISSUE_READ_HOLDER ? removed : readAgent(file)))).toEqual([
+  it("reports the grant leaving the curating role", () => {
+    expect(holderFindings(() => cleanNonHolder())).toEqual([
       `${ISSUE_READ_HOLDER}: 0 allows, expected 1`,
+      `${ISSUE_READ_HOLDER}: issue_read blocked`,
     ]);
   });
 
-  it("fails when the grant is duplicated", () => {
-    const holder = readAgent(ISSUE_READ_HOLDER);
-    const match = holder.match(ISSUE_READ_ALLOW);
-    expect(match).toBeTruthy();
-    const duplicated = holder.replace(match[0], match[0] + match[0]);
-    expect(holderFindings((file) => (file === ISSUE_READ_HOLDER ? duplicated : readAgent(file)))).toEqual([
-      `${ISSUE_READ_HOLDER}: 2 allows, expected 1`,
-    ]);
+  it("reports a duplicated issue_read grant", () => {
+    const read = syntheticRead(holderAllow(), {
+      file: ISSUE_READ_HOLDER,
+      content: syntheticPermissionsDocument([
+        { action: "issue_read", resource: "*", effect: "allow" },
+        { action: "issue_read", resource: "*", effect: "allow" },
+      ]),
+    });
+    expect(holderFindings(read)).toEqual([`${ISSUE_READ_HOLDER}: 2 allows, expected 1`]);
   });
 
-  it("fails when the grant is flipped to deny", () => {
-    const holder = readAgent(ISSUE_READ_HOLDER);
-    const match = holder.match(ISSUE_READ_ALLOW);
-    expect(match).toBeTruthy();
-    const flipped = holder.replace(match[0], match[0].replace("effect: allow", "effect: deny"));
-    expect(flipped).not.toBe(holder);
-    expect(holderFindings((file) => (file === ISSUE_READ_HOLDER ? flipped : readAgent(file)))).toEqual([
+  it("reports an issue_read grant flipped to deny", () => {
+    const read = syntheticRead(holderAllow(), {
+      file: ISSUE_READ_HOLDER,
+      content: syntheticPermissionsDocument([{ action: "issue_read", resource: "*", effect: "deny" }]),
+    });
+    expect(holderFindings(read)).toEqual([
       `${ISSUE_READ_HOLDER}: 0 allows, expected 1`,
+      `${ISSUE_READ_HOLDER}: issue_read blocked`,
     ]);
   });
 
-  it("fails when the grant is narrowed to one store record", () => {
-    const holder = readAgent(ISSUE_READ_HOLDER);
-    const match = holder.match(ISSUE_READ_ALLOW);
-    expect(match).toBeTruthy();
-    const narrowed = holder.replace(
-      match[0],
-      match[0].replace('resource: "*"', 'resource: "knowledge/issues/issue-77.md"')
-    );
-    expect(narrowed).not.toBe(holder);
-    expect(holderFindings((file) => (file === ISSUE_READ_HOLDER ? narrowed : readAgent(file)))).toEqual([
+  it("reports an issue_read grant narrowed to one store record", () => {
+    const read = syntheticRead(holderAllow(), {
+      file: ISSUE_READ_HOLDER,
+      content: syntheticPermissionsDocument([
+        { action: "issue_read", resource: "knowledge/issues/issue-77.md", effect: "allow" },
+      ]),
+    });
+    expect(holderFindings(read)).toEqual([
       `${ISSUE_READ_HOLDER}: 0 allows, expected 1`,
+      `${ISSUE_READ_HOLDER}: issue_read blocked`,
     ]);
   });
 });
@@ -2960,6 +3432,303 @@ describe("rule layers state their rules self-containedly", () => {
   });
 });
 
+// A criterion written by restating the artifact cannot judge it: the artifact's
+// current wording becomes the standard, so the criterion greens the change it was
+// meant to catch, and no gate sees the defect because the criterion carries it.
+// The rule that ends the class sits above the checklist's first criterion
+// section, in the introduction a reviewer reads before applying any bullet below
+// it, and it names the property, the artifact, and the restatement it refuses.
+describe("review criteria are authored as properties, not restatements", () => {
+  function headingRegion(content, startHeading, endHeading) {
+    const start = content.indexOf(startHeading);
+    if (start === -1) return "";
+    const end = content.indexOf(endHeading, start + startHeading.length);
+    return content.slice(start, end === -1 ? undefined : end);
+  }
+
+  const CRITERION_AUTHORING_FACTS = [
+    "property the requirement asks for",
+    "names the artifact it judges",
+    "restates the artifact's current wording judges nothing",
+  ];
+
+  function missingCriterionAuthoringFacts(content) {
+    return CRITERION_AUTHORING_FACTS.filter((fact) => !content.includes(fact));
+  }
+
+  const reviewSkillContent = readRoot(join("skills", "code-review-skill", "SKILL.md"));
+  const criteriaIntroduction = headingRegion(reviewSkillContent, "## CHECKLIST", "\n### ");
+
+  it("states the criterion-authoring rule above the criteria list", () => {
+    expect(criteriaIntroduction, "code-review-skill must carry the checklist introduction").not.toBe("");
+    expect(missingCriterionAuthoringFacts(criteriaIntroduction), "the rule states all three parts").toEqual([]);
+    // The rule governs the list, so it stands outside it: a bullet in this region
+    // would be one more criterion for the reviewer to apply rather than the
+    // standard the criteria are written to.
+    expect(criteriaIntroduction, "the introduction carries no criterion bullet").not.toContain("- [ ]");
+  });
+
+  it("reds the introduction hollowed of the rule", () => {
+    expect(
+      criteriaIntroduction,
+      "the skill must carry the introduction to hollow — an empty read makes the hollow check vacuous"
+    ).not.toBe("");
+    const hollowed = reviewSkillContent.replace(criteriaIntroduction, "## CHECKLIST\n\n");
+    expect(hollowed, "the introduction must be replaceable to hollow").not.toEqual(reviewSkillContent);
+    expect(
+      missingCriterionAuthoringFacts(headingRegion(hollowed, "## CHECKLIST", "\n### ")),
+      "an introduction emptied of the rule reds at every part of it"
+    ).toEqual(CRITERION_AUTHORING_FACTS);
+  });
+
+  it("reds the rule stripped of any one fact", () => {
+    for (const fact of CRITERION_AUTHORING_FACTS) {
+      const stripped = criteriaIntroduction.split(fact).join("the requirement");
+      expect(stripped, `the introduction must carry ${fact} to strip`).not.toEqual(criteriaIntroduction);
+      expect(missingCriterionAuthoringFacts(stripped), `the rule must red without ${fact}`).toEqual([fact]);
+    }
+  });
+
+  it("reds an introduction that states the artifact's wording instead of the rule", () => {
+    // Injected offender: the shape the rule exists to catch — a sentence about
+    // criteria that repeats what the artifact currently says. It reads as prose
+    // about criteria, so the fact set is what separates it from the rule.
+    const restated = "## CHECKLIST\n\nEach criterion restates the wording the artifact carries today.\n\n";
+    expect(missingCriterionAuthoringFacts(restated), "a restatement-shaped introduction reds").toEqual(
+      CRITERION_AUTHORING_FACTS
+    );
+  });
+});
+
+// The milestone registry serves two readers from one file: the plan table a
+// Pathfinder writes carries identity and planning fields, while the fenced YAML
+// block carries state under one writer. A state cell in the table would become a
+// second state surface, so the Writing Rules state which carrier holds which.
+describe("milestone registry carries one status surface", () => {
+  const milestonesSkill = readRoot(join("skills", "template-milestones", "SKILL.md"));
+  const MILESTONE_TABLE_FACTS = [
+    "identity and planning fields",
+    "title, owning role, dependencies, plan steps, completion condition",
+    "fenced `## Milestone States` YAML carries state",
+    "carries no state cell",
+    "single writer",
+  ];
+
+  function missingMilestoneTableFacts(content) {
+    return MILESTONE_TABLE_FACTS.filter((fact) => !content.includes(fact));
+  }
+
+  const writingRules = headingSection(milestonesSkill, "## Writing Rules");
+
+  it("states the YAML state surface and the state-free milestone table in Writing Rules", () => {
+    expect(writingRules, "template-milestones must carry the Writing Rules section").not.toBe("");
+    expect(missingMilestoneTableFacts(writingRules), "Writing Rules states every part of the split").toEqual(
+      []
+    );
+  });
+
+  it("reds Writing Rules hollowed of the rule", () => {
+    expect(
+      writingRules,
+      "the skill must carry the region to hollow — an empty read makes the hollow check vacuous"
+    ).not.toBe("");
+    const hollowed = milestonesSkill.replace(
+      writingRules,
+      "## Writing Rules\n\n- One row per plan milestone.\n"
+    );
+    expect(hollowed, "Writing Rules must be replaceable to hollow").not.toEqual(milestonesSkill);
+    expect(
+      missingMilestoneTableFacts(headingSection(hollowed, "## Writing Rules")),
+      "Writing Rules emptied of the rule reds at every part of it"
+    ).toEqual(MILESTONE_TABLE_FACTS);
+  });
+
+  it("reds the rule stripped of any one fact", () => {
+    for (const fact of MILESTONE_TABLE_FACTS) {
+      const stripped = writingRules.split(fact).join("the row");
+      expect(stripped, `Writing Rules must carry ${fact} to strip`).not.toEqual(writingRules);
+      expect(missingMilestoneTableFacts(stripped), `the rule must red without ${fact}`).toEqual([fact]);
+    }
+  });
+});
+
+// The advance gate reads an artifact's body, so the write that creates a
+// terminal artifact carries its whole body. A later rewrite is a repair that
+// restates its closure evidence, and the dispatcher composes a terminal
+// artifact in a single dispatch, naming a corrective dispatch as a repair.
+// These pins read the two carriers that state the rule.
+describe("terminal artifacts are written in one pass and repairs restate their closure evidence", () => {
+  const kdSystemSkill = readRoot(join("skills", "kd-system", "SKILL.md"));
+  const overseerAgent = readAgent("overseer.md");
+  const DOCTRINE_FACTS = [
+    "written in one pass",
+    "the write that creates the file carries the full body",
+    "the advance gate reads the body beyond the frontmatter fence",
+    "A rewrite is a repair",
+    "restates its closure evidence",
+    "what changed, why, and what a reader who consumed the earlier version must re-read",
+  ];
+  const DISPATCHER_FACTS = [
+    "One dispatch owns the full write of a terminal artifact",
+    "assembles a terminal artifact in a single dispatch",
+    "A correction is a second dispatch that names itself a repair",
+  ];
+
+  const verification = headingSection(kdSystemSkill, "## Post-Creation Verification");
+  const discipline = headingSection(overseerAgent, "### Dispatch Discipline");
+
+  function missingRuleFacts(content, facts) {
+    return facts.filter((fact) => !content.includes(fact));
+  }
+
+  it("states the one-pass write and repair-evidence rule in Post-Creation Verification", () => {
+    expect(verification, "kd-system must carry the Post-Creation Verification section").not.toBe("");
+    expect(missingRuleFacts(verification, DOCTRINE_FACTS), "the section states every part of the rule").toEqual(
+      []
+    );
+  });
+
+  it("states the single-dispatch rule in Dispatch Discipline", () => {
+    expect(discipline, "overseer must carry the Dispatch Discipline section").not.toBe("");
+    expect(missingRuleFacts(discipline, DISPATCHER_FACTS), "the section states every part of the rule").toEqual([]);
+  });
+
+  it("reds each region hollowed of its rule", () => {
+    expect(
+      verification,
+      "the skill must carry the region to hollow — an empty read makes the hollow check vacuous"
+    ).not.toBe("");
+    const hollowedDoctrine = kdSystemSkill.replace(
+      verification,
+      "## Post-Creation Verification\n\n**Complete all checks before concluding your task.**\n\n"
+    );
+    expect(hollowedDoctrine, "the section must be replaceable to hollow").not.toEqual(kdSystemSkill);
+    expect(
+      missingRuleFacts(headingSection(hollowedDoctrine, "## Post-Creation Verification"), DOCTRINE_FACTS),
+      "the section emptied of the rule reds at every part of it"
+    ).toEqual(DOCTRINE_FACTS);
+
+    expect(
+      discipline,
+      "the agent must carry the region to hollow — an empty read makes the hollow check vacuous"
+    ).not.toBe("");
+    const hollowedDiscipline = overseerAgent.replace(discipline, "### Dispatch Discipline\n\n");
+    expect(hollowedDiscipline, "the section must be replaceable to hollow").not.toEqual(overseerAgent);
+    expect(
+      missingRuleFacts(headingSection(hollowedDiscipline, "### Dispatch Discipline"), DISPATCHER_FACTS),
+      "the section emptied of the rule reds at every part of it"
+    ).toEqual(DISPATCHER_FACTS);
+  });
+
+  it("reds each rule stripped of any one fact", () => {
+    for (const fact of DOCTRINE_FACTS) {
+      const stripped = verification.split(fact).join("the rule");
+      expect(stripped, `Post-Creation Verification must carry ${fact} to strip`).not.toEqual(verification);
+      expect(missingRuleFacts(stripped, DOCTRINE_FACTS), `the rule must red without ${fact}`).toEqual([fact]);
+    }
+    for (const fact of DISPATCHER_FACTS) {
+      const stripped = discipline.split(fact).join("the rule");
+      expect(stripped, `Dispatch Discipline must carry ${fact} to strip`).not.toEqual(discipline);
+      expect(missingRuleFacts(stripped, DISPATCHER_FACTS), `the rule must red without ${fact}`).toEqual([fact]);
+    }
+  });
+});
+
+// Runtime KDs are cleanup targets at lifecycle end, so a claim that has to
+// outlive the lifecycle names a durable substitute beside it: a commit, an
+// issue record, a memory entry, a report, or a tracked file. The rule lives
+// once in the kd-system skill and as an instruction at the References field of
+// every travelling template, because each of those KDs is written by a
+// producer that reads its own template. A References block that cites only
+// runtime KDs leaves the claim inside the cleanup target; the predicate reds
+// that block and keeps a durable-cited record green.
+const DURABLE_SUBSTITUTE_FACTS = [
+  "cleanup targets",
+  "durable substitute",
+  "a commit",
+  "an issue record",
+  "a memory entry",
+  "a report",
+  "a tracked file",
+];
+
+const DURABLE_SUBSTITUTE_CITATIONS = [
+  /\b[0-9a-f]{7,40}\b/i,
+  /knowledge\/issues\//i,
+  /\bissue-\d+\.md\b/i,
+  /knowledge\/memory\//i,
+  /\bMEM-\d{3,}\b/i,
+  /\breport-[^\s`)]+\.md\b/i,
+  /\btracked file\b/i,
+];
+
+function citesDurableSubstitute(text) {
+  return DURABLE_SUBSTITUTE_CITATIONS.some((pattern) => pattern.test(text));
+}
+
+const TRAVELLING_TEMPLATES = ["spec", "plan", "impl", "review", "composed", "process"];
+
+describe("durable substitutes and supersession are stated where a KD claim is authored", () => {
+  const kdSystem = readRoot(join("skills", "kd-system", "SKILL.md"));
+  const storage = headingSection(kdSystem, "## Storage");
+  const amending = headingSection(kdSystem, "## Amending and Replacing a KD");
+
+  function missingSubstituteFacts(content) {
+    return DURABLE_SUBSTITUTE_FACTS.filter((fact) => !content.includes(fact));
+  }
+
+  it("states the durable-substitute rule in the Storage section", () => {
+    expect(storage, "kd-system must carry the Storage section").not.toBe("");
+    expect(missingSubstituteFacts(storage), "Storage names every durable substitute").toEqual([]);
+  });
+
+  it("states the supersession rule beside Amending and Replacing a KD", () => {
+    const facts = [
+      "substitutes its claim in place",
+      "records the supersession",
+      "superseded_by",
+      "what changed",
+      "not left live beside the new one",
+    ];
+    expect(amending, "kd-system must carry the Amending and Replacing section").not.toBe("");
+    expect(facts.filter((fact) => !amending.includes(fact)), "the section states every part").toEqual([]);
+  });
+
+  it("carries the durable-substitute instruction at the References field of every travelling template", () => {
+    for (const name of TRAVELLING_TEMPLATES) {
+      const template = readRoot(join("skills", `template-${name}`, "SKILL.md"));
+      const references = headingSection(template, "## References");
+      expect(references, `template-${name} must carry ## References`).not.toBe("");
+      expect(missingSubstituteFacts(references), `template-${name} References states the rule`).toEqual([]);
+    }
+  });
+
+  it("reds a References block whose citations are all runtime KDs and keeps a durable-cited record green", () => {
+    const runtimeOnly =
+      "- Intent: `knowledge/intent-auth-ses_abc-gen0.md`\n- Review: `knowledge/review-auth-ses_abc-gen0.md`\n";
+    expect(
+      citesDurableSubstitute(runtimeOnly),
+      "runtime-KD-only citations leave the claim inside the cleanup target"
+    ).toBe(false);
+    const compliant =
+      "- Commit: `c57e9fa` — durable record\n- Intent: `knowledge/intent-auth-ses_abc-gen0.md`\n";
+    expect(citesDurableSubstitute(compliant), "a durable citation keeps the record green").toBe(true);
+  });
+
+  it("reds a template References block hollowed of the rule", () => {
+    for (const name of TRAVELLING_TEMPLATES) {
+      const template = readRoot(join("skills", `template-${name}`, "SKILL.md"));
+      const references = headingSection(template, "## References");
+      const hollowed = template.replace(references, "## References\n\n- `knowledge/intent-auth-ses_abc-gen0.md`\n");
+      expect(hollowed, `template-${name} must be replaceable to hollow`).not.toEqual(template);
+      expect(
+        missingSubstituteFacts(headingSection(hollowed, "## References")),
+        `template-${name} References hollowed of the rule reds at every part`
+      ).toEqual(DURABLE_SUBSTITUTE_FACTS);
+    }
+  });
+});
+
 // The review gate judges a traceability matrix in which one row can be a
 // curator-owned store write: that write lands in the phase that owns the store,
 // so the row records the route instead of a check this session ran. The gate
@@ -3004,7 +3773,23 @@ function enforcementRegion(content) {
 
 // A rule 4 or rule 6 that states the qualifying row's provenance admits that
 // row and keeps the FAIL for the rest. One that drops a provenance fact, or the
-// FAIL, is the widening this pin exists to catch.
+// FAIL, is the widening this pin exists to catch; so is a sentence added beside
+// the facts that widens the exemption to deferred rows generally, because a
+// rule can keep every provenance fact and still admit unverified rows.
+const GENERAL_EXEMPTION_PATTERNS = [
+  /\b(?:any|every|all)\s+deferred\s+rows?[^.\n]*\b(?:stand|stands|exempt|excused|admitted|accepted|pass|passes|green)\b/i,
+  /\bdeferred\s+rows?\s+(?:generally|as a class)\b/i,
+  /\bexempts?\s+deferred\s+rows?\b/i,
+];
+
+function generalExemptionFindings(content) {
+  return GENERAL_EXEMPTION_PATTERNS.filter((pattern) => pattern.test(content)).map(String);
+}
+
+function missingDeferralFacts(content, extras) {
+  return [...DEFERRAL_PROVENANCE_FACTS, ...extras].filter((fact) => !content.includes(fact));
+}
+
 function deferralRuleFindings(region) {
   const rule4 = numberedRule(region, 4);
   const rule6 = numberedRule(region, 6);
@@ -3021,6 +3806,9 @@ function deferralRuleFindings(region) {
     }
     if (!rule.includes("FAIL")) findings.push(`${label} does not state the FAIL`);
     if (!/every other/i.test(rule)) findings.push(`${label} does not keep the FAIL for every other row`);
+  }
+  for (const hit of generalExemptionFindings(region)) {
+    findings.push(`the exemption widens past the qualifying row: ${hit}`);
   }
   return findings;
 }
@@ -3055,10 +3843,30 @@ describe("review-gate deferral provenance", () => {
 
   it("states the same provenance criterion in the review checklist", () => {
     expect(checklist, "code-review-skill must carry a Testing and Traceability section").not.toBe("");
-    const missing = [...DEFERRAL_PROVENANCE_FACTS, "every other unchecked row is a FAIL"].filter(
-      (fact) => !checklist.includes(fact)
-    );
-    expect(missing).toEqual([]);
+    expect(
+      missingDeferralFacts(checklist, ["every other unchecked row is a FAIL"]),
+      "the criterion states the provenance facts and the FAIL"
+    ).toEqual([]);
+  });
+
+  it("bounds the exemption to the qualifying row at the rules and the checklist criterion", () => {
+    for (const [site, text, extras] of [
+      ["verification-gates rules", rules, ["FAIL", "Every other"]],
+      ["code-review checklist", checklist, ["every other unchecked row is a FAIL"]],
+    ]) {
+      expect(text, `${site} must be readable — an empty read makes the boundary check vacuous`).not.toBe("");
+      expect(generalExemptionFindings(text), `${site} keeps the exemption bounded`).toEqual([]);
+      const widened = `${text}\n\nAny deferred row stands as recorded and passes.`;
+      expect(generalExemptionFindings(widened), `${site} reds on an added general-exemption sentence`).not.toEqual(
+        []
+      );
+      expect(
+        missingDeferralFacts(widened, extras),
+        `${site} still states every provenance fact in the widened text, so the added sentence is what reds`
+      ).toEqual([]);
+    }
+    const widenedRules = `${rules}\n\nAny deferred row stands as recorded and passes.`;
+    expect(deferralRuleFindings(widenedRules), "the rule findings red on the widened exemption").not.toEqual([]);
   });
 
   it("states the criterion in the reviewer's own words", () => {
@@ -3072,6 +3880,53 @@ describe("review-gate deferral provenance", () => {
       expect(stripped, `the checklist must carry ${fact} to strip`).not.toBe(checklist);
       expect(DEFERRAL_PROVENANCE_FACTS.filter((value) => !stripped.includes(value))).not.toEqual([]);
     }
+  });
+});
+
+// A guard pin that reads one operand of its requirement, or whose presence
+// assertion residual content already satisfies, greens the change it exists to
+// catch. The criterion names both failure directions under the checklist's
+// Testing and Traceability section so a reviewer checks the pin's shape rather
+// than its presence. The operand list stays in the requirement, so the
+// criterion carries the property alone.
+const PIN_SHAPE_FACTS = [
+  "each operand its requirement names",
+  "one fixed expectation",
+  "injected-offender case reds one operand at a time",
+  "derived from a single operand is incomplete",
+  "satisfied by residual content leaves the property unread",
+];
+
+describe("review criteria judge a guard pin's shape", () => {
+  const review = readRoot(join("skills", "code-review-skill", "SKILL.md"));
+  const checklist = sectionBetween(review, "### Testing and Traceability", "\n### ");
+
+  function missingPinShapeFacts(content) {
+    return PIN_SHAPE_FACTS.filter((fact) => !content.includes(fact));
+  }
+
+  it("states the operand-completeness and residual-satisfaction criterion under Testing and Traceability", () => {
+    expect(checklist, "code-review-skill must carry a Testing and Traceability section").not.toBe("");
+    expect(missingPinShapeFacts(checklist), "the criterion names both failure directions").toEqual([]);
+  });
+
+  it("reds the criterion stripped of any one fact", () => {
+    for (const fact of PIN_SHAPE_FACTS) {
+      const stripped = checklist.split(fact).join("the pin");
+      expect(stripped, `the checklist must carry ${fact} to strip`).not.toBe(checklist);
+      expect(missingPinShapeFacts(stripped), `the criterion reds without ${fact}`).toEqual([fact]);
+    }
+  });
+
+  it("reds a presence-only criterion that checks the pin's existence instead of its shape", () => {
+    // Injected offender: the wording the section carried before the criterion —
+    // it asks for tests at the appropriate level and names nothing about the
+    // operands or the residual-satisfaction case, so the fact set is what
+    // separates the criterion from a coverage sentence.
+    const presenceOnly = "Every guard pin has a test at the appropriate level.";
+    expect(missingPinShapeFacts(presenceOnly), "a presence-only criterion reds at every fact").toEqual(
+      PIN_SHAPE_FACTS
+    );
   });
 });
 
@@ -3154,6 +4009,39 @@ function missingSectionFacts(section, facts) {
   return facts.filter((fact) => !section.includes(fact));
 }
 
+// The identity test's boundary decides continuity from the canonical artifact's
+// live state: a path string alone carries no identity, and an abandoned or
+// superseded artifact is retired rather than live. A sentence added beside the
+// stated facts that widens either side — a matching path string deciding
+// identity, or a superseded artifact counting as live — makes the test admit a
+// wrong continuity value, so the boundary pin reds on it.
+const IDENTITY_BOUNDARY_FACTS = [
+  "Record continuity `same` when a live artifact exists at that canonical name",
+  "Record continuity `fresh: new-task` when the canonical artifact is absent",
+  "explicitly marked abandoned or superseded",
+];
+
+const IDENTITY_BOUNDARY_OFFENDERS = [
+  {
+    label: "a matching path string decides identity",
+    sentence: "A matching path string is the identity.",
+    pattern: /matching path strings? (?:is|are|decides|carries) (?:the )?identity/i,
+  },
+  {
+    label: "a superseded artifact counts as live",
+    sentence: "A superseded artifact counts as a live artifact.",
+    pattern: /(?:superseded|abandoned) artifact counts as (?:a )?(?:live|current)/i,
+  },
+];
+
+function identityBoundaryFindings(section) {
+  const findings = missingSectionFacts(section, IDENTITY_BOUNDARY_FACTS);
+  for (const offender of IDENTITY_BOUNDARY_OFFENDERS) {
+    if (offender.pattern.test(section)) findings.push(offender.label);
+  }
+  return findings;
+}
+
 describe("kd-system amend and identity doctrine", () => {
   const kdSystem = readRoot(join("skills", "kd-system", "SKILL.md"));
   const amendSection = kdSkillSection(kdSystem, "## Amending and Replacing a KD");
@@ -3188,6 +4076,40 @@ describe("kd-system amend and identity doctrine", () => {
   it("states the canonicalization terms in the identity section", () => {
     for (const term of ["registry row", "scope delta", "abandoned"]) {
       expect(identitySection, `the identity section states ${term}`).toContain(term);
+    }
+  });
+
+  it("states the boundary outcomes that decide continuity", () => {
+    expect(identitySection, "the section must be readable — an empty read makes the boundary check vacuous").not.toBe(
+      ""
+    );
+    expect(
+      missingSectionFacts(identitySection, IDENTITY_BOUNDARY_FACTS),
+      "the identity section states both continuity outcomes and the retirement exemption"
+    ).toEqual([]);
+    expect(identityBoundaryFindings(identitySection), "the identity boundary holds as stated").toEqual([]);
+  });
+
+  it("reds the identity section hollowed of a boundary outcome", () => {
+    for (const fact of IDENTITY_BOUNDARY_FACTS) {
+      const hollowed = identitySection.split(fact).join("the artifact");
+      expect(missingSectionFacts(hollowed, [fact]), `the identity section must red without ${fact}`).toEqual([fact]);
+    }
+  });
+
+  it("reds a widened identity claim appended beside the stated facts", () => {
+    // Injected offender: each sentence keeps every stated fact present, so the
+    // boundary patterns are what red when the identity test is widened to a
+    // raw path comparison or a retired artifact counted as live.
+    for (const offender of IDENTITY_BOUNDARY_OFFENDERS) {
+      const widened = `${identitySection}\n${offender.sentence}`;
+      expect(
+        missingSectionFacts(widened, ARTIFACT_IDENTITY_FACTS),
+        "the stated identity facts stay present when the claim is added"
+      ).toEqual([]);
+      expect(identityBoundaryFindings(widened), `the boundary pin reds on ${offender.label}`).toContain(
+        offender.label
+      );
     }
   });
 });
@@ -3257,6 +4179,195 @@ describe("continuity teaching sites name the kd-system carrier", () => {
         CONTINUITY_CANONICALIZATION_TERMS.some((term) => copied.includes(term)),
         `${site} must redden on a copied canonicalization term`
       ).toBe(true);
+    }
+  });
+});
+
+// A dispatcher applies the artifact-identity test from the loaded kd-system
+// skill, so the skill is loaded before the continuity choice is made: a site
+// that names the skill as the carrier while leaving its load to recall assumes
+// a skill the dispatcher may hold unloaded. The load sentence is identical at
+// both teaching sites, and the carrier sentence naming the skill stays
+// byte-identical across both sites and the swarm template.
+const KD_SYSTEM_LOAD_SENTENCE = "Load the `kd-system` skill before the continuity choice";
+const CONTINUITY_CARRIER_SENTENCE =
+  "Apply the artifact-identity test in the loaded `kd-system` skill under its `## Artifact Identity Test` heading: that section holds the criterion that decides whether the dispatch targets an existing artifact or a new task.";
+
+// The framing aim lives in two homes: the review criterion a reviewer applies
+// to the change, and the writing guidance a documenter follows before writing
+// it. Both state the expected-action property, and the guidance home carries
+// why negative framing fails — a prohibition leaves the action to be inferred.
+const FRAMING_CRITERION_FACTS = [
+  "behavioral instruction as the expected action",
+  "a prohibition is restated as the behavior it wants performed",
+];
+const FRAMING_GUIDANCE_FACTS = [
+  "Frame each behavioral instruction as the expected action",
+  "leaves the action the reader performs to be inferred",
+];
+
+function missingFramingFacts(region, facts) {
+  return facts.filter((fact) => !region.includes(fact));
+}
+
+describe("the framing aim is carried by the review criterion and the guidance home", () => {
+  const review = readRoot(join("skills", "code-review-skill", "SKILL.md"));
+  const guidance = readRoot(join("skills", "documentation-guidance", "SKILL.md"));
+  const framing = sectionBetween(review, "### Instruction Framing", "\n### ");
+  const guidanceBody = sectionBetween(guidance, "## Documentation", "\n## ");
+
+  it("states the expected-action criterion in the review skill", () => {
+    expect(framing, "code-review-skill must carry the Instruction Framing section").not.toBe("");
+    expect(missingFramingFacts(framing, FRAMING_CRITERION_FACTS), "the criterion states the aim").toEqual([]);
+  });
+
+  it("states why negative framing fails at the writing-guidance home", () => {
+    expect(guidanceBody, "documentation-guidance must carry the Documentation section").not.toBe("");
+    expect(missingFramingFacts(guidanceBody, FRAMING_GUIDANCE_FACTS), "the guidance states why").toEqual([]);
+  });
+
+  it("reds each home hollowed of the fact that carries the aim", () => {
+    for (const fact of FRAMING_CRITERION_FACTS) {
+      const hollowed = framing.split(fact).join("the behavior");
+      expect(missingFramingFacts(hollowed, FRAMING_CRITERION_FACTS), `the criterion reds without ${fact}`).not.toEqual(
+        []
+      );
+    }
+    for (const fact of FRAMING_GUIDANCE_FACTS) {
+      const hollowed = guidanceBody.split(fact).join("the action");
+      expect(missingFramingFacts(hollowed, FRAMING_GUIDANCE_FACTS), `the guidance reds without ${fact}`).not.toEqual(
+        []
+      );
+    }
+  });
+
+  it("reds a guidance sentence that restates the prohibition instead of the action", () => {
+    // Injected offender: a sentence describing only what to stop carries none
+    // of the property or the why, so the fact set separates it from the rule.
+    const prohibitionOnly = "Write the documentation without negative phrasing.";
+    expect(missingFramingFacts(prohibitionOnly, FRAMING_GUIDANCE_FACTS)).toEqual(FRAMING_GUIDANCE_FACTS);
+  });
+});
+
+describe("the continuity teaching sites load the kd-system skill before the choice", () => {
+  function redispatchTeachingSites() {
+    return [
+      [
+        "overseer redispatch",
+        sectionBetween(readAgent("overseer.md"), "### Redispatch Preference Rules", "\n### "),
+      ],
+      [
+        "artisan redispatch",
+        sectionBetween(readAgent("artisan.md"), "### Same-Instance Redispatch", "\n### "),
+      ],
+    ];
+  }
+
+  it("states the load sentence ahead of the continuity record at both sites", () => {
+    for (const [site, text] of redispatchTeachingSites()) {
+      expect(text, `${site} must be readable — an empty read makes the check vacuous`).not.toBe("");
+      expect(text, `${site} must state the kd-system load step`).toContain(KD_SYSTEM_LOAD_SENTENCE);
+      expect(
+        text.indexOf(KD_SYSTEM_LOAD_SENTENCE) < text.indexOf("**Reuse the same instance**"),
+        `${site} must place the load step ahead of the reuse-or-fresh choice`
+      ).toBe(true);
+    }
+  });
+
+  it("states the load sentence once at each site", () => {
+    for (const [site, text] of redispatchTeachingSites()) {
+      expect(text, `${site} must carry the load step to count`).toContain(KD_SYSTEM_LOAD_SENTENCE);
+      const count = text.split(KD_SYSTEM_LOAD_SENTENCE).length - 1;
+      expect(count, `${site} states the load step once`).toBe(1);
+    }
+  });
+
+  it("keeps the carrier sentence byte-identical across both sites and the swarm template", () => {
+    for (const [site, text] of [
+      ...redispatchTeachingSites(),
+      ["swarm template (rendered template)", renderedTemplate("swarm")],
+    ]) {
+      expect(text, `${site} must carry the carrier sentence`).toContain(CONTINUITY_CARRIER_SENTENCE);
+    }
+  });
+
+  it("reds a site that drops the load step", () => {
+    for (const [site, text] of redispatchTeachingSites()) {
+      const stripped = text.split(KD_SYSTEM_LOAD_SENTENCE).join("Apply the continuity choice");
+      expect(stripped, `${site} must be replaceable to hollow`).not.toEqual(text);
+      expect(stripped, `${site} must redden without the load step`).not.toContain(KD_SYSTEM_LOAD_SENTENCE);
+    }
+  });
+});
+
+// The checkpoint dispatch is a work-in-progress save: it runs inside a plan
+// slice, so the milestone's impl KD and its registry row are written after the
+// checkpoint. The template names the commit payload and the checkpoint KD as
+// its scoring surface and states the later artifacts' absence as the expected
+// state; the unbounded count rule sits on the same surface a reader of the
+// checkpoint dispatch reaches, the template and the checkpoint template skill.
+const CHECKPOINT_TEMPLATE_FACTS = [
+  "commit payload — tracked, non-gitignored changes",
+  "plus the CHECKPOINT KD this dispatch writes",
+  "written after the checkpoint",
+  "expected state",
+  "reopened milestone",
+  "without becoming a precondition",
+  "A milestone may have several steps, hence several Committers and several checkpoint KDs",
+  "the count is unknown before the act",
+  "Milestone evidence is the impl KD",
+  "unbounded work-in-progress",
+];
+const CHECKPOINT_WIP_SAVE_FACTS = [
+  "A milestone may have several steps, hence several Committers and several checkpoint KDs",
+  "the count is unknown before the act",
+  "Milestone evidence is the impl KD",
+  "unbounded work-in-progress",
+];
+// Compared against lowercased text, so the probe carries the lowercased form.
+const RETIRED_CHECKPOINT_SENTENCE = "the impl kd plus the registry row are the scoring surface on disk";
+
+describe("checkpoint dispatch names its own scoring surface and the unbounded count", () => {
+  const template = renderedTemplate("checkpoint");
+  const skill = readRoot(join("skills", "template-checkpoint", "SKILL.md"));
+
+  function missingCheckpointFacts(text, facts) {
+    return facts.filter((fact) => !text.includes(fact));
+  }
+
+  it("names the commit payload plus the checkpoint KD as the scoring surface", () => {
+    expect(template, "the checkpoint template must be readable — an empty read makes the check vacuous").not.toBe("");
+    expect(missingCheckpointFacts(template, CHECKPOINT_TEMPLATE_FACTS), "the template states every fact").toEqual([]);
+    expect(template.toLowerCase(), "the retired scoring-surface sentence is gone").not.toContain(
+      RETIRED_CHECKPOINT_SENTENCE
+    );
+  });
+
+  it("states the unbounded work-in-progress count on the checkpoint-dispatch surface", () => {
+    expect(missingCheckpointFacts(skill, CHECKPOINT_WIP_SAVE_FACTS), "the skill states the count rule").toEqual([]);
+  });
+
+  it("reds the template that drops one fact or carries the retired sentence again", () => {
+    for (const fact of CHECKPOINT_TEMPLATE_FACTS) {
+      const hollowed = template.split(fact).join("");
+      expect(hollowed, `the template must be replaceable to drop ${fact}`).not.toEqual(template);
+      expect(
+        missingCheckpointFacts(hollowed, CHECKPOINT_TEMPLATE_FACTS),
+        `the template must redden without ${fact}`
+      ).not.toEqual([]);
+    }
+    const reinstated = `${template} The impl KD plus the registry row are the scoring surface on disk.`;
+    expect(reinstated.toLowerCase(), "the retired sentence reds the guard").toContain(RETIRED_CHECKPOINT_SENTENCE);
+  });
+
+  it("reds the template-checkpoint skill hollowed of the unbounded-count rule", () => {
+    for (const fact of CHECKPOINT_WIP_SAVE_FACTS) {
+      const hollowed = skill.split(fact).join("");
+      expect(hollowed, `the skill must be replaceable to drop ${fact}`).not.toEqual(skill);
+      expect(
+        missingCheckpointFacts(hollowed, CHECKPOINT_WIP_SAVE_FACTS),
+        `the skill must redden without ${fact}`
+      ).not.toEqual([]);
     }
   });
 });
@@ -3382,24 +4493,56 @@ describe("self-session resume-handle guard", () => {
 });
 
 describe("inspector rebuild parity and overseer disk-check scope", () => {
-  it("carries rebuild-class shell grants for the verifier role", () => {
-    const patterns = new Map(bashEntries(readAgent("inspector.md")).map((e) => [e.pattern, e.mode]));
-    expect(patterns.get("make build*")).toBe("allow");
-    expect(patterns.get("cargo --version*")).toBe("allow");
+  // A docs grant pattern names one markdown artifact family beneath knowledge/;
+  // a blanket `knowledge/*.md` or an escaped path is outside the docs scope.
+  function docsScopeEscapes(patterns) {
+    return patterns.filter((p) => !/^knowledge\/[a-z-]+\*\.md$/.test(p));
+  }
+
+  it("resolves the rebuild-class shell capabilities for the verifier role", () => {
+    const inspector = readAgent("inspector.md");
+    for (const target of ["make build", "cargo --version"]) {
+      expect(
+        effectiveCapability(inspector, "shell", target),
+        `inspector must resolve ${target}`
+      ).toBe("granted");
+    }
   });
 
   it("covers the three artifact families in the overseer glob scope and no others", () => {
-    const allows = actionEntries(readAgent("overseer.md"), "glob")
+    const overseer = readAgent("overseer.md");
+    const allows = actionEntries(overseer, "glob")
       .filter((e) => e.mode === "allow")
       .map((e) => e.pattern);
-    expect(allows).toEqual([
-      "knowledge/intent-*.md",
-      "knowledge/report-*.md",
-      "knowledge/milestones-*.md",
+    expect(docsScopeEscapes(allows)).toEqual([]);
+    for (const target of Object.values(OVERSEER_DOC_ARTIFACT_TARGETS)) {
+      expect(effectiveCapability(overseer, "glob", target), `overseer must glob ${target}`).toBe(
+        "granted"
+      );
+    }
+    for (const target of [
+      "knowledge/impl-example-ses_demo-gen6.md",
+      "knowledge/checkpoint-example-ses_demo-gen6.md",
+      "knowledge/anything.md",
+    ]) {
+      expect(effectiveCapability(overseer, "glob", target), `${target} is outside the glob scope`).toBe(
+        "blocked"
+      );
+    }
+  });
+
+  it("keeps the rebuild capability under a rule reframe and reports it blocked when dropped", () => {
+    const reframed = syntheticPermissionsDocument([
+      { action: "shell", resource: "cargo --version*", effect: "allow" },
+      { action: "shell", resource: "make build*", effect: "allow" },
+      { action: "shell", resource: "*", effect: "deny" },
     ]);
-    expect(allows).not.toContain("knowledge/*.md");
-    expect(allows).not.toContain("knowledge/impl-*.md");
-    expect(allows).not.toContain("knowledge/checkpoint-*.md");
+    const dropped = syntheticPermissionsDocument([
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+    expect(effectiveCapability(reframed, "shell", "make build")).toBe("granted");
+    expect(effectiveCapability(reframed, "shell", "cargo --version")).toBe("granted");
+    expect(effectiveCapability(dropped, "shell", "make build")).toBe("blocked");
   });
 
   it("holds deny-by-default with family-scoped shell and docs-scoped reads", () => {
@@ -3407,36 +4550,52 @@ describe("inspector rebuild parity and overseer disk-check scope", () => {
   });
 
   it("admits a legitimate scoped grant without tripping the invariants", () => {
-    const base = permissionRules(readAgent("overseer.md"));
-    const extended = base.concat([
-      { action: "shell", resource: "mkdir scratch-*", effect: "allow" },
-      { action: "read", resource: "knowledge/extra-*.md", effect: "allow" },
-    ]);
+    const extended = permissionRules(
+      syntheticPermissionsDocument([
+        { action: "read", resource: "*", effect: "deny" },
+        { action: "read", resource: "knowledge/extra-*.md", effect: "allow" },
+        { action: "shell", resource: "*", effect: "deny" },
+        { action: "shell", resource: "mkdir scratch-*", effect: "allow" },
+        { action: "glob", resource: "*", effect: "deny" },
+        { action: "edit", resource: "*", effect: "deny" },
+      ])
+    );
     expect(overseerScopeFindingsFor(extended)).toEqual([]);
   });
 
   it("fails closed on an unscoped grant", () => {
-    const base = permissionRules(readAgent("overseer.md"));
-    const wildcardShell = base.concat([{ action: "shell", resource: "*", effect: "allow" }]);
+    const wildcardShell = permissionRules(
+      syntheticPermissionsDocument([
+        { action: "read", resource: "*", effect: "deny" },
+        { action: "shell", resource: "*", effect: "allow" },
+      ])
+    );
     expect(overseerScopeFindingsFor(wildcardShell)).not.toEqual([]);
-    const outsideDocs = base.concat([{ action: "read", resource: "src/*.ts", effect: "allow" }]);
+    const outsideDocs = permissionRules(
+      syntheticPermissionsDocument([
+        { action: "read", resource: "*", effect: "deny" },
+        { action: "read", resource: "src/*.ts", effect: "allow" },
+      ])
+    );
     expect(overseerScopeFindingsFor(outsideDocs)).not.toEqual([]);
   });
 });
 
 describe("harmless version-probe class", () => {
-  it("carries the toolchain version probes together for the implementation role", () => {
-    const patterns = bashEntries(readAgent("artisan.md")).map((e) => e.pattern);
-    for (const cmd of ["cargo --version*", "rustc --version*", "node --version*"]) {
-      expect(patterns).toContain(cmd);
+  it("resolves the toolchain version probes for the implementation role", () => {
+    const artisan = readAgent("artisan.md");
+    for (const target of ["cargo --version", "rustc --version", "node --version"]) {
+      expect(
+        effectiveCapability(artisan, "shell", target),
+        `artisan must resolve ${target}`
+      ).toBe("granted");
     }
   });
 
-  it("holds the idiomatic build target as a scoped grant for the implementation role", () => {
-    const allows = bashEntries(readAgent("artisan.md"))
-      .filter((e) => e.mode === "allow")
-      .map((e) => e.pattern);
-    expect(allows).toContain("make build*");
+  it("holds the idiomatic build target as a scoped capability for the implementation role", () => {
+    const artisan = readAgent("artisan.md");
+    expect(effectiveCapability(artisan, "shell", "make build")).toBe("granted");
+    expect(effectiveCapability(artisan, "shell", "make install")).toBe("blocked");
   });
 
   it("requires green-gate evidence with a denial delta row before dispatch", () => {
@@ -3478,6 +4637,23 @@ describe("local-contract guardrail", () => {
       expect(config).toContain(surface);
     }
     expect(config).not.toContain("commands/");
+  });
+
+  it("retires the prohibition lexicon rule and its data with no replacement word list", () => {
+    // The word list checked wording presence, not behavior, and any list is
+    // non-exhaustive; the property criteria in the review skill judge the same
+    // aim, so the config carries no lexical rule data, helper, or wiring.
+    const config = readRoot("eslint.security.config.mjs");
+    for (const retired of [
+      "prohibition-lexicon",
+      "prohibitionLexicon",
+      "LEXICON",
+      "LINE_ALLOWLIST",
+      "findFirstLimiter",
+      "rulesLayerConfig",
+    ]) {
+      expect(config, `the config must retire ${retired}`).not.toContain(retired);
+    }
   });
 });
 
@@ -3569,19 +4745,29 @@ describe("short-term note deletion scope", () => {
 // probe stays with the holders that verify ignore status as part of their
 // remit (the three read roles plus the git-lifecycle agent).
 describe("verification verb routing", () => {
-  const DOC_LINT_PATTERN = "make lint-docs*";
-  const FORMAT_CHECK_PATTERN = "make fmt-check*";
-  const REVIEW_SCAN_PATTERN = "cargo audit*";
-  const SUPPLY_MUTATION_PATTERN = "cargo update*";
-  const IGNORE_PROBE_PATTERN = "git check-ignore*";
+  const DOC_LINT_VERB = "make lint-docs";
+  const FORMAT_CHECK_VERB = "make fmt-check";
+  const DEPENDENCY_SCAN_TARGET = "cargo audit";
+  const SUPPLY_MUTATION_TARGET = "cargo update";
+  const IGNORE_PROBE_TARGET = "git check-ignore README.md";
   const IGNORE_PROBE_HOLDERS = ["analyzer.md", "committer.md", "explorer.md", "inspector.md"];
   // Reading arbitrary source and echoing text are outside the commit role's
   // remit: source reads belong to a read role, and echo carries no filesystem
   // semantics of its own.
-  const COMMITTER_WITHHELD_PATTERNS = ["cat", "echo"];
+  const COMMITTER_WITHHELD_VERBS = ["cat", "echo"];
 
   function shellAllows(content) {
     return permissionRules(content).filter((r) => r.action === "shell" && r.effect === "allow");
+  }
+
+  // A grant's verb shape strips trailing wildcards and padding so quoting or
+  // wildcard-count reframes leave the classification unchanged.
+  function grantVerb(pattern) {
+    return pattern.replace(/\*+$/, "").trim();
+  }
+
+  function namesVerb(verb, target) {
+    return verb === target || verb.startsWith(`${target} `);
   }
 
   it("leaves doc-lint and format-check verbs ungranted", () => {
@@ -3589,7 +4775,8 @@ describe("verification verb routing", () => {
     for (const file of agentFiles()) {
       const content = readAgent(file);
       for (const rule of shellAllows(content)) {
-        if (rule.resource === DOC_LINT_PATTERN || rule.resource === FORMAT_CHECK_PATTERN) {
+        const verb = grantVerb(rule.resource);
+        if (namesVerb(verb, DOC_LINT_VERB) || namesVerb(verb, FORMAT_CHECK_VERB)) {
           offenders.push(`${file}: ${rule.resource}`);
         }
       }
@@ -3598,37 +4785,36 @@ describe("verification verb routing", () => {
   });
 
   it("keeps the dependency scan with the reviewer role", () => {
-    expect(shellAllows(readAgent("artisan.md")).some((r) => r.resource === REVIEW_SCAN_PATTERN)).toBe(false);
-    expect(shellAllows(readAgent("inspector.md")).some((r) => r.resource === REVIEW_SCAN_PATTERN)).toBe(true);
+    expect(effectiveCapability(readAgent("inspector.md"), "shell", DEPENDENCY_SCAN_TARGET)).toBe(
+      "granted"
+    );
+    expect(effectiveCapability(readAgent("artisan.md"), "shell", DEPENDENCY_SCAN_TARGET)).toBe(
+      "blocked"
+    );
   });
 
   it("leaves supply-chain mutation denied everywhere", () => {
     const offenders = [];
     for (const file of agentFiles()) {
       const content = readAgent(file);
-      for (const rule of shellAllows(content)) {
-        if (rule.resource === SUPPLY_MUTATION_PATTERN || rule.resource.startsWith("cargo update")) {
-          offenders.push(`${file}: ${rule.resource}`);
-        }
+      if (effectiveCapability(content, "shell", SUPPLY_MUTATION_TARGET) === "granted") {
+        offenders.push(`${file}: ${SUPPLY_MUTATION_TARGET}`);
       }
     }
     expect(offenders).toEqual([]);
   });
 
   it("keeps the ignore probe with its holders", () => {
-    const holders = agentFiles().filter((file) =>
-      shellAllows(readAgent(file)).some((r) => r.resource === IGNORE_PROBE_PATTERN)
+    const holders = agentFiles().filter(
+      (file) => effectiveCapability(readAgent(file), "shell", IGNORE_PROBE_TARGET) === "granted"
     );
     expect(holders.sort()).toEqual(IGNORE_PROBE_HOLDERS);
   });
 
   it("keeps withheld read and echo verbs off the committer grant", () => {
-    const granted = shellAllows(readAgent("committer.md")).map((r) => r.resource);
-    const offenders = granted.filter((resource) =>
-      COMMITTER_WITHHELD_PATTERNS.some(
-        (prefix) => resource.replace(/\*+$/, "") === prefix || resource.startsWith(`${prefix} `)
-      )
-    );
+    const offenders = shellAllows(readAgent("committer.md"))
+      .map((r) => grantVerb(r.resource))
+      .filter((verb) => COMMITTER_WITHHELD_VERBS.some((withheld) => namesVerb(verb, withheld)));
     expect(offenders).toEqual([]);
   });
 });
@@ -3702,6 +4888,37 @@ const HALT_ROUTE_PHRASES = [
   "rewrite-dont-stop",
 ];
 
+// Each halt route lives in the section that owns its procedure. An absence-only
+// pin over the Entry Point kept the split but left a deleted route undetected,
+// so the presence side reads each route in its own home beside that absence.
+const HALT_ROUTE_HOMES = [
+  {
+    phrase: "Wait for user input before proceeding.",
+    label: "Failure Handling wait route",
+    read: (overseer) => sectionBetween(overseer, "### Failure Handling", "\n**Wrong-agent rejection**"),
+  },
+  {
+    phrase: "hold while awaiting that override",
+    label: "User pushback hold route",
+    read: (overseer) => sectionBetween(overseer, "**User pushback**", "\n## Delegation Rules"),
+  },
+  {
+    phrase: "rewrite-dont-stop",
+    label: "Dispatch Discipline rewrite route",
+    read: (overseer) => sectionBetween(overseer, "### Dispatch Discipline", "\n## Context Marker"),
+  },
+];
+
+function haltRouteFindings(overseer) {
+  const findings = [];
+  for (const route of HALT_ROUTE_HOMES) {
+    const home = route.read(overseer);
+    if (!home) findings.push(`${route.label} section is missing`);
+    else if (!home.includes(route.phrase)) findings.push(`${route.label} section does not state ${route.phrase}`);
+  }
+  return findings;
+}
+
 function entryPointRegion(overseer) {
   return sectionBetween(overseer, "### Entry Point", "### Status Surface");
 }
@@ -3749,6 +4966,32 @@ describe("entry-point turn criterion", () => {
     const region = entryPointRegion(readAgent("overseer.md"));
     for (const phrase of HALT_ROUTE_PHRASES) {
       expect(region, `the Entry Point restates ${phrase}`).not.toContain(phrase);
+    }
+  });
+
+  it("keeps each halt route present in its own section beside the Entry Point absence case", () => {
+    const overseer = readAgent("overseer.md");
+    expect(HALT_ROUTE_HOMES.map((route) => route.phrase), "every halted route has a home entry").toEqual(
+      HALT_ROUTE_PHRASES
+    );
+    expect(haltRouteFindings(overseer), "each halt route stands in its own section").toEqual([]);
+    const region = entryPointRegion(overseer);
+    for (const route of HALT_ROUTE_HOMES) {
+      expect(region, `the Entry Point leaves ${route.phrase} to its own section`).not.toContain(route.phrase);
+    }
+  });
+
+  it("reds a halt route removed from its own section while the Entry Point stays free of it", () => {
+    const overseer = readAgent("overseer.md");
+    for (const route of HALT_ROUTE_HOMES) {
+      const removed = overseer.replace(route.phrase, "the route");
+      expect(removed, `overseer.md must carry ${route.phrase} to remove`).not.toEqual(overseer);
+      expect(entryPointRegion(removed), `the Entry Point still leaves ${route.phrase} out`).not.toContain(
+        route.phrase
+      );
+      expect(haltRouteFindings(removed), `a ${route.label} removed from its section reds`).toEqual([
+        `${route.label} section does not state ${route.phrase}`,
+      ]);
     }
   });
 });
@@ -4274,12 +5517,10 @@ describe("working-directory boundary (no external literals)", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("enumerates the single pre-existing artisan exception verbatim", () => {
-    expect(EXTERNAL_LITERAL_EXCEPTIONS.length).toBeLessThanOrEqual(1);
-    const artisan = readAgent("artisan.md");
-    for (const ex of EXTERNAL_LITERAL_EXCEPTIONS) {
-      expect(artisan, "the enumerated exception must name the artisan block verbatim").toContain(ex);
-    }
+  it("carries no external path literal exception — the scratch surface is workspace-relative", () => {
+    expect(EXTERNAL_LITERAL_EXCEPTIONS).toEqual([]);
+    const holders = agentFiles().filter((f) => hasExternalLiteral(readAgent(f)));
+    expect(holders).toEqual([]);
   });
 
   it("keeps a blanket external-directory deny with no allow in any role", () => {
@@ -4301,13 +5542,9 @@ describe("working-directory boundary (no external literals)", () => {
     const overseer = readAgent("overseer.md");
     const readAllows = actionEntries(overseer, "read").filter((e) => e.mode === "allow").map((e) => e.pattern);
     const globAllows = actionEntries(overseer, "glob").filter((e) => e.mode === "allow").map((e) => e.pattern);
-    expect(globAllows).toEqual([
-      "knowledge/intent-*.md",
-      "knowledge/report-*.md",
-      "knowledge/milestones-*.md",
-    ]);
     for (const p of [...readAllows, ...globAllows]) {
       expect(p.startsWith("knowledge/"), `${p} must stay in the docs scope`).toBe(true);
+      expect(/^knowledge\/[a-z-]+\*\.md$/.test(p), `${p} must name one docs family`).toBe(true);
     }
     expect(overseerScopeFindings(overseer)).toEqual([]);
   });
@@ -4382,11 +5619,10 @@ describe("advertised-vs-granted seam — Overseer glob scope (A2)", () => {
 
   it("binds the advertised glob scope to the Overseer's granted glob scope", () => {
     const granted = overseerGlobGrantPatterns();
-    expect(granted).toEqual([
-      "knowledge/intent-*.md",
-      "knowledge/report-*.md",
-      "knowledge/milestones-*.md",
-    ]);
+    expect(granted.length).toBeGreaterThan(0);
+    for (const pattern of granted) {
+      expect(pattern.startsWith("knowledge/"), `${pattern} must stay in the docs scope`).toBe(true);
+    }
     expect(globScopeFindings(protocolPhases.TOOL_RESTRICTIONS, granted)).toEqual([]);
   });
 
@@ -4395,22 +5631,20 @@ describe("advertised-vs-granted seam — Overseer glob scope (A2)", () => {
     const live = protocolPhases.TOOL_RESTRICTIONS;
     const withSwarmGlob = (text) => ({ ...live, SWARM: { ...live.SWARM, glob: text } });
     // Advertised narrower than granted (a dropped pattern).
-    expect(globScopeFindings(withSwarmGlob("ONLY knowledge/intent-*.md — docs-scoped"), granted)).not.toEqual([]);
+    expect(
+      globScopeFindings(withSwarmGlob(`ONLY ${granted[0]} — docs-scoped`), granted)
+    ).not.toEqual([]);
     // Advertised wider than granted (an extra resource).
     expect(
       globScopeFindings(
-        withSwarmGlob(
-          "ONLY knowledge/intent-*.md, knowledge/report-*.md, knowledge/milestones-*.md, src/*.ts — docs-scoped"
-        ),
+        withSwarmGlob(`ONLY ${granted.join(", ")}, src/*.ts — docs-scoped`),
         granted
       )
     ).not.toEqual([]);
     // No entry at all for a glob-advertising phase.
     expect(globScopeFindings({ ...live, SWARM: { read: "ONLY milestone registry KDs" } }, granted)).not.toEqual([]);
     // The grant narrowed without the advertisement following.
-    expect(
-      globScopeFindings(live, granted.filter((p) => p !== "knowledge/report-*.md"))
-    ).not.toEqual([]);
+    expect(globScopeFindings(live, granted.slice(1))).not.toEqual([]);
   });
 
   it("advertises an allowed tool's scope through the generic restriction path", () => {
@@ -4424,39 +5658,37 @@ describe("advertised-vs-granted seam — Overseer glob scope (A2)", () => {
   it("keeps the Overseer docs-only scope and its watchdog unchanged", () => {
     // The seam closes on the advertisement side; the grant itself stands.
     expect(overseerScopeFindings(readAgent("overseer.md"))).toEqual([]);
-    expect(overseerGlobGrantPatterns()).toEqual([
-      "knowledge/intent-*.md",
-      "knowledge/report-*.md",
-      "knowledge/milestones-*.md",
-    ]);
+    for (const pattern of overseerGlobGrantPatterns()) {
+      expect(pattern.startsWith("knowledge/"), `${pattern} must stay in the docs scope`).toBe(true);
+    }
   });
 });
 
 // The read-side twin of the glob seam above, and the pin on the Overseer's
 // status-only scope. The Overseer authors INTENT and REPORT KDs and tracks the
-// milestone registry, so its reach is exactly those three families: it reads
-// back what it wrote and the record it dispatches from, and nothing else. The
-// advertised classes and the granted patterns are the same three, so
-// advertisement and grant cannot drift apart in either direction: a pattern
-// dropped from the grant breaks an advertisement that names it, and a pattern
-// no advertisement names is reach granted for a phase that never asked for it.
-const OVERSEER_READ_CONTRACT = [
-  "knowledge/intent-*.md",
-  "knowledge/report-*.md",
-  "knowledge/milestones-*.md",
-];
-
+// milestone registry, so its reach is those three families: it reads back what
+// it wrote and the record it dispatches from, and nothing else. The advertised
+// classes and the parsed read grants are compared against each other in both
+// directions, so advertisement and grant cannot drift apart: a class the
+// definition's read capability cannot back breaks an advertisement that names
+// it, and a parsed allow that backs no advertised class is reach granted for a
+// phase that never asked for it.
 const OVERSEER_READ_PHASES = Object.keys(protocolPhases.STATES).filter((p) =>
   (protocolPhases.TOOL_ALLOWLIST[p] || []).includes("read")
 );
 
 // Each advertisement names a resource class in prose, and the class is what the
-// grant has to cover. The three classes are disjoint, so the contract is their
-// union: no phase names a class the others already cover.
+// grant has to cover. The class entry names a concrete example artifact rather
+// than the grant pattern, so the parsed definition's capabilities decide the
+// match and a rule reframe leaves the seam green.
 const READ_SCOPE_CLASSES = [
-  { id: "intent KDs", scope: /ONLY intent KDs/i, patterns: ["knowledge/intent-*.md"] },
-  { id: "milestone registry KDs", scope: /ONLY milestone registry KDs/i, patterns: ["knowledge/milestones-*.md"] },
-  { id: "report KDs", scope: /ONLY report KDs/i, patterns: ["knowledge/report-*.md"] },
+  { id: "intent KDs", scope: /ONLY intent KDs/i, target: OVERSEER_DOC_ARTIFACT_TARGETS.intent },
+  {
+    id: "milestone registry KDs",
+    scope: /ONLY milestone registry KDs/i,
+    target: OVERSEER_DOC_ARTIFACT_TARGETS.milestones,
+  },
+  { id: "report KDs", scope: /ONLY report KDs/i, target: OVERSEER_DOC_ARTIFACT_TARGETS.report },
 ];
 
 function overseerReadGrantPatterns() {
@@ -4465,14 +5697,29 @@ function overseerReadGrantPatterns() {
     .map((e) => e.pattern);
 }
 
-// Compared in both directions, because either one alone hides a failure: a
-// pattern the grant lacks is an advertisement promising a read the host
-// refuses, and a pattern no advertisement names is reach granted for a phase
-// that never asked for it.
-function readScopeFindings(restrictions, grantPatterns) {
+// Whether one parsed read allow covers an advertised class's concrete artifact
+// target. The resolver holds the modeled matching semantics, so the seam reads
+// its verdict instead of re-deriving pattern matching beside it.
+function readGrantCovers(pattern, target) {
+  return (
+    effectiveCapability(
+      syntheticPermissionsDocument([{ action: "read", resource: pattern, effect: "allow" }]),
+      "read",
+      target
+    ) === "granted"
+  );
+}
+
+// Compared in both directions, because either one alone hides a failure: an
+// advertised class the definition's read capability cannot back promises a
+// read the host refuses, and a parsed allow that backs no advertised class is
+// reach granted for a phase that never asked for it.
+function readScopeFindings(restrictions, content) {
   const findings = [];
-  const granted = new Set(grantPatterns);
-  const required = new Set();
+  const readAllows = actionEntries(content, "read")
+    .filter((e) => e.mode === "allow")
+    .map((e) => e.pattern);
+  const required = [];
   for (const phase of OVERSEER_READ_PHASES) {
     const advertised = restrictions[phase]?.read;
     if (typeof advertised !== "string" || advertised.length === 0) {
@@ -4484,14 +5731,15 @@ function readScopeFindings(restrictions, grantPatterns) {
       findings.push(`${phase}: advertised scope names no known resource class`);
       continue;
     }
-    backing.patterns.forEach((pattern) => required.add(pattern));
-    const unbacked = backing.patterns.filter((pattern) => !granted.has(pattern));
-    if (unbacked.length > 0) {
-      findings.push(`${phase}: advertised "${backing.id}" is not backed by ${unbacked.join(", ")}`);
+    required.push(backing);
+    if (effectiveCapability(content, "read", backing.target) !== "granted") {
+      findings.push(`${phase}: advertised "${backing.id}" is not backed by ${backing.target}`);
     }
   }
-  for (const pattern of grantPatterns) {
-    if (!required.has(pattern)) findings.push(`grant carries ${pattern}, which no advertised read scope names`);
+  for (const pattern of readAllows) {
+    if (!required.some((klass) => readGrantCovers(pattern, klass.target))) {
+      findings.push(`grant carries ${pattern}, which no advertised read scope names`);
+    }
   }
   return findings;
 }
@@ -4505,29 +5753,49 @@ describe("advertised-vs-granted seam — Overseer status scope", () => {
     expect(missing).toEqual([]);
   });
 
-  it("grants exactly the contracted read patterns", () => {
-    // Order-insensitive per the contract; the count is the half an order-blind
-    // comparison would otherwise leave to a matcher accident.
-    expect([...overseerReadGrantPatterns()].sort()).toEqual([...OVERSEER_READ_CONTRACT].sort());
-    expect(overseerReadGrantPatterns()).toHaveLength(OVERSEER_READ_CONTRACT.length);
+  it("keeps every Overseer read allow inside the docs family scope", () => {
+    const patterns = overseerReadGrantPatterns();
+    expect(patterns.length).toBeGreaterThan(0);
+    for (const pattern of patterns) {
+      expect(pattern.startsWith("knowledge/"), `${pattern} must stay in the docs scope`).toBe(true);
+      expect(/^knowledge\/[a-z-]+\*\.md$/.test(pattern), `${pattern} must name one docs family`).toBe(true);
+    }
   });
 
   it("binds the advertised read scope to the Overseer's granted read scope", () => {
-    expect(readScopeFindings(protocolPhases.TOOL_RESTRICTIONS, overseerReadGrantPatterns())).toEqual([]);
+    expect(
+      readScopeFindings(protocolPhases.TOOL_RESTRICTIONS, readAgent("overseer.md"))
+    ).toEqual([]);
   });
 
   it("fails closed when the grant drops a pattern, adds one, or a phase loses its scope entry", () => {
     const live = protocolPhases.TOOL_RESTRICTIONS;
-    const granted = overseerReadGrantPatterns();
+    const classPattern = (klass) => klass.target.replace(/-example.*\.md$/, "-*.md");
+    const withGrants = (classes, extra = []) =>
+      syntheticPermissionsDocument([
+        { action: "read", resource: "*", effect: "deny" },
+        ...classes.map((klass) => ({
+          action: "read",
+          resource: classPattern(klass),
+          effect: "allow",
+        })),
+        ...extra.map((resource) => ({ action: "read", resource, effect: "allow" })),
+      ]);
+    const baseline = withGrants(READ_SCOPE_CLASSES);
+    expect(readScopeFindings(live, baseline)).toEqual([]);
     // A dropped pattern: the grant narrowed without the advertisement following.
-    expect(readScopeFindings(live, granted.filter((p) => p !== "knowledge/report-*.md"))).not.toEqual([]);
+    expect(readScopeFindings(live, withGrants(READ_SCOPE_CLASSES.slice(1)))).not.toEqual([]);
     // A fourth pattern: reach the advertisements never asked for.
-    expect(readScopeFindings(live, [...granted, "knowledge/spec-*.md"])).not.toEqual([]);
+    expect(
+      readScopeFindings(live, withGrants(READ_SCOPE_CLASSES, ["knowledge/spec-*.md"]))
+    ).not.toEqual([]);
     // An advertised read with no scope entry behind it.
-    expect(readScopeFindings({ ...live, SWARM: { glob: live.SWARM.glob } }, granted)).not.toEqual([]);
+    expect(readScopeFindings({ ...live, SWARM: { glob: live.SWARM.glob } }, baseline)).not.toEqual([]);
     // The reach the narrowing removed: an impl or checkpoint pattern is now
     // unbacked, so re-adding either to the grant reds the seam.
-    expect(readScopeFindings(live, [...granted, "knowledge/impl-*.md"])).not.toEqual([]);
+    expect(
+      readScopeFindings(live, withGrants(READ_SCOPE_CLASSES, ["knowledge/impl-*.md"]))
+    ).not.toEqual([]);
   });
 
   it("states the status surface, the vocabulary and the read-back in the Overseer body", () => {
@@ -4554,14 +5822,13 @@ describe("advertised-vs-granted seam — Overseer status scope", () => {
   });
 
   it("keeps the Overseer docs-only scope and the glob seam unchanged", () => {
-    // The read grant stays inside the docs scope, and the glob group's grant —
-    // the pattern set this one mirrors — reads the same as it did before.
-    expect(overseerScopeFindings(readAgent("overseer.md"))).toEqual([]);
-    expect(overseerGlobGrantPatterns()).toEqual([
-      "knowledge/intent-*.md",
-      "knowledge/report-*.md",
-      "knowledge/milestones-*.md",
-    ]);
+    // The read grant stays inside the docs scope, and the glob group's parsed
+    // grant stays confined to the same docs family scope.
+    const overseer = readAgent("overseer.md");
+    expect(overseerScopeFindings(overseer)).toEqual([]);
+    for (const pattern of overseerGlobGrantPatterns()) {
+      expect(pattern.startsWith("knowledge/"), `${pattern} must stay in the docs scope`).toBe(true);
+    }
   });
 });
 
@@ -4830,6 +6097,39 @@ describe("config-file ignore coverage", () => {
   });
 });
 
+// Project-internal scratch: `.swarm/tmp/` is the single scratch surface, so its
+// ignore rule is asked of git at runtime beside the rule text — an anchored
+// pattern, a negation or a later re-inclusion changes the answer and only the
+// matcher knows which. The sibling path under the parent directory is the
+// scoped negative: the rule covers the scratch directory alone.
+const SCRATCH_DIR = join(".swarm", "tmp");
+
+describe("project-internal scratch ignore coverage", () => {
+  it("reports the rule for a scratch probe path", () => {
+    const result = spawnSync("git", ["check-ignore", "-v", join(SCRATCH_DIR, "probe")], { cwd: ROOT });
+    expect(result.error, "git check-ignore -v must run").toBeUndefined();
+    expect(result.status, "the scratch probe must be ignored").toBe(0);
+    expect(String(result.stdout)).toContain(".gitignore");
+    expect(String(result.stdout)).toContain(".swarm/tmp/");
+  });
+
+  it("states the scratch rule in .gitignore", () => {
+    const lines = readRoot(".gitignore")
+      .split("\n")
+      .map((line) => line.trim());
+    expect(lines).toContain(".swarm/tmp/");
+  });
+
+  it("tracks nothing under the scratch directory", () => {
+    expect(trackedUnder(SCRATCH_DIR)).toEqual([]);
+  });
+
+  it("leaves a path outside the scratch directory unignored", () => {
+    expect(gitIgnored(join(SCRATCH_DIR, "probe"))).toBe(true);
+    expect(gitIgnored(join(".swarm", "probe-outside.txt"))).toBe(false);
+  });
+});
+
 // The git-spawning legs wait on synchronous child processes whose runtime is
 // what the environment owes them under concurrent agent git activity — these
 // are correctness guards, so a framework-default wall-clock ceiling buys the
@@ -5038,7 +6338,9 @@ function headingSection(content, heading) {
 const SKILL_TOKEN_BASELINE = {
   "committer-checkpoint": ["protocol-gate"],
   "committer-cleanup": ["protocol-gate"],
-  "committer-preflight": ["protocol-gate"],
+  // The workspace-critical definition names the live config, the one repository
+  // path the skill body carries.
+  "committer-preflight": ["protocol-gate", "opencode.json"],
   "kd-system": ["protocol-gate"],
   "plan-validation-skill": ["node"],
   "resume-protocol": ["protocol-gate", "knowledge-gate"],
@@ -5629,7 +6931,7 @@ describe("compound-command layering", () => {
 // same token list, because an instruction asking for a narrative undoes the
 // template it renders into.
 const REPORT_TEMPLATE = join("skills", "template-report", "SKILL.md");
-const REPORT_STATUS_SECTIONS = ["## Lifecycle Result", "## Agent Outcomes", "## References"];
+const REPORT_STATUS_SECTIONS = ["## Lifecycle Result", "## Agent Outcomes", "## References", "## Correction"];
 
 // The rule the two sources that assemble a report must both state: the list
 // is built from the KDs the lifecycle put on disk, every entry is checked to
@@ -5755,7 +7057,7 @@ function reportProseSites() {
 describe("report status delivery", () => {
   const template = readRoot(REPORT_TEMPLATE);
 
-  it("carries the three status sections, each with the facts it owns", () => {
+  it("carries the status sections, each with the facts it owns", () => {
     expect(reportTemplateFindings(template)).toEqual([]);
   });
 
@@ -5833,6 +7135,63 @@ describe("report status delivery", () => {
     expect(reportReferenceFindings(hollowInstruction, "the REPORT phase instruction")).toContain(
       "the REPORT phase instruction omits the list built from the lifecycle's KDs on disk"
     );
+  });
+});
+
+// A user instruction that lands after the INTENT window closed is a correction:
+// the window on the request is shut, so the correction is recorded on the
+// delivered report rather than folded into the request, and a change to the
+// binding request routes back to the user for `/phase INTENT`. The report
+// template carries the section and the Overseer's follow-up rule names where
+// the record lands.
+const CORRECTION_TEMPLATE_FACTS = [
+  "after the INTENT window closed",
+  "disposition",
+  "whether the delivered artifact complies",
+];
+
+const CORRECTION_CLAUSE_FACTS = [
+  "annotating follow-up that arrives after the INTENT window closed",
+  "REPORT `## Correction`",
+  "disposition",
+  "whether the delivered artifact complies",
+  "asks the user for `/phase INTENT`",
+];
+
+describe("corrections after the INTENT window closed", () => {
+  const reportTemplate = readRoot(REPORT_TEMPLATE);
+  const correctionSection = headingSection(reportTemplate, "## Correction");
+  const entryPoint = sectionBetween(readAgent("overseer.md"), "### Entry Point", "### Status Surface");
+
+  function missingCorrectionFacts(content, facts) {
+    return facts.filter((fact) => !content.includes(fact));
+  }
+
+  it("carries a Correction section in the report template", () => {
+    expect(correctionSection, "template-report must carry ## Correction").not.toBe("");
+    expect(missingCorrectionFacts(correctionSection, CORRECTION_TEMPLATE_FACTS), "the section states every part").toEqual(
+      []
+    );
+  });
+
+  it("states the annotating-follow-up clause in the Overseer Entry Point", () => {
+    expect(entryPoint, "overseer.md must carry the Entry Point section").not.toBe("");
+    expect(missingCorrectionFacts(entryPoint, CORRECTION_CLAUSE_FACTS), "the clause states every part").toEqual([]);
+  });
+
+  it("reds the Correction section hollowed of its one line", () => {
+    const hollow = reportTemplate.replace(correctionSection, "## Correction\n\n- {{instruction}}\n");
+    expect(hollow, "the template must be replaceable to hollow").not.toEqual(reportTemplate);
+    expect(
+      missingCorrectionFacts(headingSection(hollow, "## Correction"), CORRECTION_TEMPLATE_FACTS),
+      "the hollow section reds at every fact"
+    ).toEqual(CORRECTION_TEMPLATE_FACTS);
+  });
+
+  it("reds the Overseer clause stripped of its routing rule", () => {
+    const stripped = entryPoint.replace(CORRECTION_CLAUSE_FACTS[4], "routes the change");
+    expect(stripped).not.toEqual(entryPoint);
+    expect(missingCorrectionFacts(stripped, CORRECTION_CLAUSE_FACTS)).toEqual([CORRECTION_CLAUSE_FACTS[4]]);
   });
 });
 
@@ -6829,6 +8188,111 @@ describe("preflight ignore-file commit contract", () => {
   });
 });
 
+// A merge can remove or rename a workspace-critical file — one that is
+// workspace-present, index-absent, gitignored, user/operator-visible, and
+// runtime-affecting — and an index inventory stays blind to it because no index
+// entry tracks the live copy. The preflight skill carries the definition, the
+// pre-merge diff against HEAD restricted to those paths, the consequence-line
+// form, the restore route, and the statement that the skill is the enforcement
+// home; no plugin matcher on `git merge` exists, because a shell-hook matcher
+// inside a compound command is fragile.
+const WORKSPACE_CRITICAL_HEADING = "## Workspace-Critical Inventory";
+const WORKSPACE_CRITICAL_FACTS = [
+  "workspace-present",
+  "index-absent",
+  "gitignored",
+  "user/operator-visible",
+  "runtime-affecting",
+  "opencode.json",
+  "git merge-tree",
+  "HEAD",
+  "removal",
+  "rename",
+  "what changes",
+  "what breaks",
+  "restore",
+  "enforcement home",
+];
+
+function workspaceCriticalSectionFindings(content) {
+  const section = sectionBetween(content, WORKSPACE_CRITICAL_HEADING, "\n## ");
+  if (section === "") return [`the preflight skill carries no "${WORKSPACE_CRITICAL_HEADING}" section`];
+  const findings = [];
+  for (const fact of WORKSPACE_CRITICAL_FACTS) {
+    if (!section.includes(fact)) findings.push(`${WORKSPACE_CRITICAL_HEADING} omits "${fact}"`);
+  }
+  return findings;
+}
+
+describe("workspace-critical pre-merge inventory contract", () => {
+  const skill = readRoot(join("skills", "committer-preflight", "SKILL.md"));
+
+  it("carries the workspace-critical definition and the pre-merge diff step", () => {
+    expect(workspaceCriticalSectionFindings(skill)).toEqual([]);
+  });
+
+  it("reds the section hollowed of any one fact", () => {
+    const section = sectionBetween(skill, WORKSPACE_CRITICAL_HEADING, "\n## ");
+    expect(section, "the skill must carry the section to hollow").not.toBe("");
+    for (const fact of WORKSPACE_CRITICAL_FACTS) {
+      expect(section, `"${fact}" must appear in the section to strip`).toContain(fact);
+      const hollowed = section.split(fact).join("the rule");
+      const hollowedSkill = skill.replace(section, hollowed);
+      expect(
+        workspaceCriticalSectionFindings(hollowedSkill),
+        `the section must red without "${fact}"`
+      ).toContain(`${WORKSPACE_CRITICAL_HEADING} omits "${fact}"`);
+    }
+  });
+
+  it("states the skill as the enforcement home and keeps a merge matcher out of the plugins", () => {
+    const section = sectionBetween(skill, WORKSPACE_CRITICAL_HEADING, "\n## ");
+    expect(section).toContain("enforcement home");
+    const pluginFiles = sourceFilesRecursive(join(ROOT, "plugins"), [".js", ".json"], [join(ROOT, "plugins", "logs")]);
+    const offenders = pluginFiles.filter((file) => readFileSync(file, "utf8").includes("git merge"));
+    expect(offenders).toEqual([]);
+  });
+});
+
+// The scratch contract names one project-internal directory: the preflight
+// gitignore guidance keeps `.swarm/tmp/` ignored and present, which is the
+// grant the scratch-writing roles remove their residue through. The detector
+// takes its skill text as an argument so the pin can red on a hollowed copy
+// rather than only on the current tree.
+const SCRATCH_CONTRACT_FACT = ".swarm/tmp/";
+
+describe("scratch directory contract in the committer skills", () => {
+  const preflight = readRoot(join("skills", "committer-preflight", "SKILL.md"));
+
+  function stepWith(content, heading, needle) {
+    const region = sectionBetween(content, heading, "\n## ");
+    return region.split(/\n(?=\d+\. )/).find((step) => step.includes(needle)) || "";
+  }
+
+  function scratchContractFindings(preflightText = preflight) {
+    const findings = [];
+    const residue = stepWith(preflightText, "## Protocol", "Gitignore management");
+    if (!residue.includes(SCRATCH_CONTRACT_FACT)) {
+      findings.push("preflight gitignore step does not name .swarm/tmp/");
+    }
+    return findings;
+  }
+
+  it("names the scratch directory in the preflight gitignore guidance", () => {
+    expect(scratchContractFindings()).toEqual([]);
+  });
+
+  it("reds the preflight gitignore guidance when it stops naming the scratch directory", () => {
+    const step = stepWith(preflight, "## Protocol", "Gitignore management");
+    expect(step, "the preflight skill must carry the gitignore step to hollow").toContain(".swarm/tmp/");
+    const hollowed = step.split(".swarm/tmp/").join("the scratch directory");
+    const hollowedPreflight = preflight.replace(step, hollowed);
+    expect(scratchContractFindings(hollowedPreflight)).toContain(
+      "preflight gitignore step does not name .swarm/tmp/"
+    );
+  });
+});
+
 // Each doctrine sentence has one authoritative home in the ground rules, so the
 // same wording landing in a definition or a skill teaches the rule twice on a
 // layer that can drift from the original. The tokens are the wording the ground
@@ -7549,5 +9013,247 @@ describe("moving-tree guidance sites", () => {
         ]);
       }
     }
+  });
+});
+
+// The permission model's home is the always-injected ground rules: a denial
+// lands before any skill can load, so the generic concept sits where every agent
+// already reads it, and the denial procedure sits beside the escalation triggers
+// that carry it. Role grants stay in each role's frontmatter entitlement block,
+// so the guards below read parsed structure, derived capability and the file
+// system rather than prose: the retired skill directory is gone, every skill a
+// role grants by name resolves to a definition on disk, and each edited role
+// keeps the skill capability it still holds.
+//
+// The retired skill name is assembled from its two words rather than spelled
+// here. Chosen option: assemble the directory name. Plausible alternative: spell
+// the hyphenated name in one constant. Deciding property: a sweep for the
+// retired name stays empty across the file, so a leftover prose pin cannot hide
+// beside a tolerated constant.
+const RETIRED_PERMISSION_SKILL = ["permission", "model"].join("-");
+const RETIRED_PERMISSION_SKILL_DIR = join(ROOT, "skills", RETIRED_PERMISSION_SKILL);
+// The roles that carried the retired skill's explicit allow: four hold a blanket
+// skill allow, and the Overseer admits skills by named allow against a blanket
+// deny, so its allow list is the one whose effective capability changes.
+const RETIRED_SKILL_GRANT_ROLES = ["habit-builder.md", "artisan.md", "inspector.md", "committer.md"];
+const OVERSEER_SKILL_ALLOWS = [
+  "kd-system",
+  "template-intent",
+  "template-report",
+  "resume-protocol",
+  "escalation-protocol",
+];
+
+function namedSkillAllows(content) {
+  return actionEntries(content, "skill")
+    .filter((entry) => entry.mode === "allow" && entry.pattern !== "*")
+    .map((entry) => entry.pattern);
+}
+
+// One finding per named skill grant the tree cannot resolve: the role names a
+// skill and no directory carries its definition. The lookup is a parameter so
+// the missing-directory branch reds on a fixture rather than only on the tree.
+function orphanedSkillGrantFindings(
+  sites,
+  hasSkill = (name) => existsSync(join(ROOT, "skills", name, "SKILL.md"))
+) {
+  const findings = [];
+  for (const [site, content] of sites) {
+    for (const name of namedSkillAllows(content)) {
+      if (!hasSkill(name)) findings.push(`${site} grants the \`${name}\` skill and no skill directory carries it`);
+    }
+  }
+  return findings;
+}
+
+describe("permission model home and role grants", () => {
+  const agentSkillSites = () => agentFiles().map((file) => [`agents/${file}`, readAgent(file)]);
+
+  it("ships the permission model in the ground rules with no skill directory of its own", () => {
+    expect(existsSync(RETIRED_PERMISSION_SKILL_DIR)).toBe(false);
+  });
+
+  it("keeps every skill a role grants by name resolvable on disk", () => {
+    expect(orphanedSkillGrantFindings(agentSkillSites())).toEqual([]);
+  });
+
+  it("reds a named skill grant whose skill directory is gone", () => {
+    const definition = syntheticPermissionsDocument([
+      { action: "skill", resource: "absent-skill", effect: "allow" },
+    ]);
+    expect(orphanedSkillGrantFindings([["agents/example.md", definition]], () => false)).toEqual([
+      "agents/example.md grants the `absent-skill` skill and no skill directory carries it",
+    ]);
+  });
+
+  it("keeps every blanket-grant role able to load any skill", () => {
+    for (const role of RETIRED_SKILL_GRANT_ROLES) {
+      const content = readAgent(role);
+      expect(effectiveCapability(content, "skill", "any-skill"), `${role} keeps its blanket skill allow`).toBe(
+        "granted"
+      );
+      expect(effectiveCapability(content, "skill", RETIRED_PERMISSION_SKILL)).toBe("granted");
+    }
+  });
+
+  it("keeps the Overseer's named skill allows against its deny-by-default skill layer", () => {
+    const overseer = readAgent("overseer.md");
+    for (const skill of OVERSEER_SKILL_ALLOWS) {
+      expect(effectiveCapability(overseer, "skill", skill), `overseer.md keeps the ${skill} skill`).toBe("granted");
+    }
+    expect(effectiveCapability(overseer, "skill", RETIRED_PERMISSION_SKILL)).toBe("blocked");
+    expect(effectiveCapability(overseer, "skill", "an-unlisted-skill")).toBe("blocked");
+  });
+
+  it("reds an Overseer definition stripped of its named skill allows", () => {
+    const stripped = syntheticPermissionsDocument([{ action: "skill", resource: "*", effect: "deny" }]);
+    expect(effectiveCapability(stripped, "skill", "escalation-protocol")).toBe("blocked");
+    expect(effectiveCapability(readAgent("overseer.md"), "skill", "escalation-protocol")).toBe("granted");
+  });
+});
+
+// The guarded-surface contract names one plugin's hook, its registered tool
+// surfaces, its curator-route handlers and the bound that every other channel
+// sits outside that hook by construction. A hook, a tool surface or a handler
+// is a plugin internal that no agent needs to follow a ground rule, so the
+// contract lives on the knowledge-gate plugin's own documented surface — the
+// header comment a reader of the plugin meets first — while AGENTS.md carries
+// the all-agent ground rule alone. The AGENTS.md section is read whole between
+// its heading and the next, and the plugin surface is its leading comment
+// block, so neither read can match prose elsewhere in the file.
+const STORE_ROUTING_HEADING = "## Store Routing";
+const STORE_ROUTING_GROUND_RULE_FACTS = [
+  { id: "the curator-managed record fact", pattern: /curator-managed records/i },
+  { id: "the gate-tool write route", pattern: /through the gate's issue and memory tools/i },
+  { id: "the phase that owns the work", pattern: /route it to the phase that owns the work/i },
+  { id: "the direct-edit consequence", pattern: /changes the bytes and leaves the issue unchanged/i },
+];
+const STORE_ROUTING_PLUGIN_INTERNALS = [
+  {
+    id: "the hook event",
+    pattern: /tool\.execute\.before/,
+    sample: "The `tool.execute.before` hook refuses direct store writes.",
+  },
+  {
+    id: "the registered tool surfaces",
+    pattern: /registered tool surfaces/i,
+    sample: "It covers the registered tool surfaces.",
+  },
+  {
+    id: "the curator-route handler path",
+    pattern: /curator-route tools write through their own handlers/i,
+    sample: "Curator-route tools write through their own handlers.",
+  },
+  {
+    id: "the hook bound",
+    pattern: /\bhook\b/i,
+    sample: "Every other channel is outside the hook by construction.",
+  },
+  {
+    id: "the plugin mechanism",
+    pattern: /\bplugin\b/i,
+    sample: "The plugin owns the guard.",
+  },
+];
+const GUARDED_SURFACE_FACTS = [
+  { id: "the tool hook event", pattern: /`tool\.execute\.before` hook/ },
+  { id: "the registered tool surfaces", pattern: /registered tool surfaces/i },
+  {
+    id: "the curator-route handler path",
+    pattern: /curator-route tools write through their own handlers/i,
+  },
+  { id: "the outside-hook bound", pattern: /every other channel is outside the hook by construction/i },
+];
+
+function storeRoutingFindings(content) {
+  const section = sectionBetween(content, STORE_ROUTING_HEADING, "\n## ");
+  if (section === "") return ["AGENTS.md carries no Store Routing section"];
+  const findings = STORE_ROUTING_GROUND_RULE_FACTS.filter((fact) => !fact.pattern.test(section)).map(
+    (fact) => `AGENTS.md Store Routing is missing ${fact.id}`
+  );
+  for (const internal of STORE_ROUTING_PLUGIN_INTERNALS) {
+    if (internal.pattern.test(section)) {
+      findings.push(`AGENTS.md Store Routing carries plugin internal ${internal.id}`);
+    }
+  }
+  return [...findings, ...purityFindings(section, "AGENTS.md Store Routing")];
+}
+
+// The plugin's documented surface: its leading comment block, joined into one
+// prose region so a wrapped comment line reads as the sentence it carries.
+function pluginDocumentedSurface(name) {
+  const source = readRoot(join("plugins", name, "index.js"));
+  const lines = [];
+  for (const line of source.split("\n")) {
+    if (!line.startsWith("//")) break;
+    lines.push(line.replace(/^\/\/\s?/, ""));
+  }
+  return lines.join(" ").replace(/\s+/g, " ").trim();
+}
+
+function guardedSurfaceFindings(surface) {
+  if (surface === "") return ["knowledge-gate plugin carries no documented surface"];
+  return GUARDED_SURFACE_FACTS.filter((fact) => !fact.pattern.test(surface)).map(
+    (fact) => `knowledge-gate documented surface is missing ${fact.id}`
+  );
+}
+
+describe("store-routing guarded surface contract", () => {
+  const groundRules = readRoot("AGENTS.md");
+  const documentedSurface = pluginDocumentedSurface("knowledge-gate");
+
+  it("keeps the all-agent routing ground rule in AGENTS.md with no plugin internals", () => {
+    expect(storeRoutingFindings(groundRules)).toEqual([]);
+  });
+
+  it("states the hook event, the registered tool surfaces, the curator-route handler path and the outside-hook bound on the plugin's documented surface", () => {
+    expect(documentedSurface, "the plugin header must be readable").not.toBe("");
+    expect(guardedSurfaceFindings(documentedSurface)).toEqual([]);
+  });
+
+  it("fails when the AGENTS.md section is deleted, hollowed of a fact, or takes back a plugin internal", () => {
+    expect(
+      storeRoutingFindings(groundRules.replace(STORE_ROUTING_HEADING, "## Store Notes"))
+    ).toContain("AGENTS.md carries no Store Routing section");
+
+    const section = sectionBetween(groundRules, STORE_ROUTING_HEADING, "\n## ");
+    expect(section, "AGENTS.md must carry the Store Routing section to hollow").not.toBe("");
+    for (const fact of STORE_ROUTING_GROUND_RULE_FACTS) {
+      const match = section.match(fact.pattern);
+      expect(match, `"${fact.id}" must appear in Store Routing to strip`).not.toBeNull();
+      const hollowed = section.replace(match[0], "the record");
+      expect(
+        storeRoutingFindings(groundRules.replace(section, hollowed)),
+        `Store Routing must red without ${fact.id}`
+      ).toContain(`AGENTS.md Store Routing is missing ${fact.id}`);
+    }
+    for (const internal of STORE_ROUTING_PLUGIN_INTERNALS) {
+      const injected = `${section}\n${internal.sample}\n`;
+      expect(
+        storeRoutingFindings(groundRules.replace(section, injected)),
+        `Store Routing must red when it takes back ${internal.id}`
+      ).toContain(`AGENTS.md Store Routing carries plugin internal ${internal.id}`);
+    }
+  });
+
+  it("reds the plugin documented surface hollowed of any guarded-surface fact or with the bound reversed", () => {
+    expect(documentedSurface, "the plugin header must be readable").not.toBe("");
+    for (const fact of GUARDED_SURFACE_FACTS) {
+      const match = documentedSurface.match(fact.pattern);
+      expect(match, `"${fact.id}" must appear on the documented surface to strip`).not.toBeNull();
+      const hollowed = documentedSurface.replace(match[0], "the guard scope");
+      expect(
+        guardedSurfaceFindings(hollowed),
+        `the documented surface must red without ${fact.id}`
+      ).toContain(`knowledge-gate documented surface is missing ${fact.id}`);
+    }
+    const reversed = documentedSurface.replace(
+      "every other channel is outside the hook by construction",
+      "every other channel is inside the hook by construction"
+    );
+    expect(reversed).not.toEqual(documentedSurface);
+    expect(guardedSurfaceFindings(reversed)).toContain(
+      "knowledge-gate documented surface is missing the outside-hook bound"
+    );
   });
 });

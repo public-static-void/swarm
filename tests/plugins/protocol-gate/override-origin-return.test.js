@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
-import { createWalkHarness } from "./walk-unification-fixture.js";
+import { completeKDContent, createWalkHarness } from "./walk-unification-fixture.js";
 
 // A single-phase override is a one-hop detour: once the pinned phase's own
 // work completes, the lifecycle lands back on the phase the override was
@@ -25,7 +25,7 @@ describe("Protocol-Gate single-phase override origin-return", () => {
     expect(h.safePoint(s)?.phase, "the pin did not snapshot its origin").toBe(h.hooks.STATES.VERIFY);
 
     // Fresh evidence at the pinned phase completes the hop.
-    h.createFreshKD(`process-${s}.md`, "process evidence");
+    h.createFreshKD(`process-${s}.md`, completeKDContent("process evidence"));
     await h.tick(s, "origin-verify-complete");
 
     expect(

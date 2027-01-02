@@ -81,6 +81,8 @@ The `-gen{N}` suffix is the lifecycle generation from protocol-gate state. Each 
 
 - Runtime KDs live under project-relative `knowledge/` directory
 
+Runtime KDs are cleanup targets at lifecycle end, so a KD claim that has to outlive its lifecycle names at least one durable substitute — a commit, an issue record, a memory entry, a report, or a tracked file. The claim and its substitute travel together: a reader who finds the runtime KD follows the named substitute past cleanup.
+
 ## Amending and Replacing a KD
 
 When a write updates an existing KD, choose the basis by how much of the existing artifact stays valid, and record the basis and the version bump in the write:
@@ -89,6 +91,8 @@ When a write updates an existing KD, choose the basis by how much of the existin
 - **Replace in place** when the majority of the existing artifact is invalid or superseded: write the new content on the same file and bump the `version` field.
 
 Amend and in-place replace share the fixed naming path — `{type}-{descriptive-name}-{session_id}-gen{generation}.md` — so the recorded basis (amend or replace) and the version bump are what distinguish them; a replace lands in place on the same file and creates no duplicate file.
+
+A durable rewrite substitutes its claim in place and records the supersession: set `superseded_by` where a superseding artifact takes over, and state what changed beside the substituted claim, so the superseded claim is not left live beside the new one. The record names the earlier claim and the rewrite that replaced it, so a reader holding either version finds the other.
 
 ## Artifact Identity Test
 
@@ -151,6 +155,12 @@ After writing the KD file:
 5. (optional) If Process Friction section is present, verify table columns: ID, Issue, Severity, Status, Fixed by
 
 **Complete all checks before concluding your task.**
+
+### One-Pass Write and Repair
+
+A terminal artifact is written in one pass: the write that creates the file carries the full body, because the advance gate reads the body beyond the frontmatter fence and a file that stops at the fence cannot satisfy it.
+
+A rewrite is a repair, and a repair restates its closure evidence: what changed, why, and what a reader who consumed the earlier version must re-read. A reader holding the earlier version can then tell which claims moved and which still stand.
 
 ## Usage
 

@@ -369,7 +369,7 @@ function loadTemplates(config) {
     investigate: "Load the kd-system skill. Read the INTENT KD at {intent_kd}. Investigate the codebase per the scope above. Produce an ANALYSIS KD at {result_kd}.",
     align: "Load the kd-system skill. Read the INTENT KD at {intent_kd}. Align the requirements per the scope above. Produce a SPEC KD at {result_kd}.",
     decompose: "Load the kd-system skill. Read the INTENT KD at {intent_kd}. Decompose the project per the scope above. Produce a PLAN KD at {result_kd}.",
-    swarm: "Load the kd-system skill. Read the INTENT KD at {intent_kd}. Execute the swarm phase per the scope above. Produce an IMPLEMENTATION SUMMARY KD at {result_kd}.",
+    swarm: "Working-tree reconciliation first: read `git status --porcelain` and confirm every cited line and file state against the working tree before the milestone acts on it. Execute ONE milestone only. Load the kd-system skill. Read the INTENT KD at {intent_kd}. Read SPEC KDs and PLAN KDs from KD PATHS. Execute the swarm phase for MILESTONE ID {milestone_id} — read the milestone's scope from its PLAN section named in KD PATHS; the dispatcher supplies state and IDs. Record the continuity choice in SCOPE — `same`, `fresh: new-task` for a first dispatch or a genuinely new task, or `fresh: <class>` naming the failure a re-dispatch recovered from — record the decision itself rather than the handle value, because the resume handle travels only as the subagent call's `sessionID` argument and the tool's resume behavior is harness-side: pass the prior call's `sessionID` to reuse the same instance for the same artifact (same RESULT KD, same milestone row, same KD amendment; including an empty result, a mid-task stop, an exhausted token budget, an idle tool-call-text stop, and a VERIFY-FAIL-reopened milestone), omit it for a genuinely new task (looping, misbehaving, stale or evicted session). Apply the artifact-identity test in the loaded `kd-system` skill under its `## Artifact Identity Test` heading: that section holds the criterion that decides whether the dispatch targets an existing artifact or a new task. Recover a failed dispatch by the class its failure text names when the host names one, recording the class in SCOPE: `session not found` means the handle is dead, so re-dispatch fresh with `fresh: session-not-found`; an agent-resolution or binding failure means the agent name resolves and the handle is not dead, so re-dispatch the same agent fresh with `fresh: agent-resolution`; a quota denial means the dispatch was refused, so retry the same handle, escalate through the Overseer when refused again, and record `fresh: quota-denied` when a fresh instance is used. A failure text that names no class, or names one that does not match what the failure did, leaves the class unidentifiable: record `fresh: unclassified`, re-dispatch the same agent fresh, and report the ambiguity through the Overseer. After each plan step, dispatch the Committer in checkpoint mode with the checkpoint field set — this dispatch is unconditional and happens whether or not the scope above mentions checkpoint fields. Produce an IMPLEMENTATION SUMMARY KD at {result_kd} using the naming convention: knowledge/impl-<milestone-id>-<descriptive-name>-<session_id>-gen{generation}.md (e.g., knowledge/impl-M4-fix-auth-flow-ses_123-gen2.md).",
     review: "Load the kd-system skill. Read the INTENT KD at {intent_kd}. Review the implementation AND run the security audit per the scope above. Produce a REVIEW KD (review findings + audit section) at {result_kd}.",
     extract: "Load the kd-system skill. Read the INTENT KD at {intent_kd}. Extract and compose the documentation per the scope above. Produce a COMPOSED KD at {result_kd}.",
     evolve: "Load the kd-system skill. Read the INTENT KD at {intent_kd}. Evolve the process per the scope above. Write the PROCESS KD and manage issues through the knowledge-gate tools (`issue_write`, `issue_move`, `issue_update`). Produce a PROCESS KD at {result_kd}.",
@@ -389,6 +389,14 @@ function loadTemplates(config) {
   // stays single-sourced from disk. Both error
   // paths render the same header so the fallback can never drift from the
   // disk shape (the older fallback was also missing GENERATION entirely).
+  //
+  // The swarm fallback body carries the disk template's carrier sentence,
+  // continuity vocabulary and checkpoint dispatch sentence: chosen over
+  // deriving the body from the parsed template at load time, because the
+  // fallback is what renders when that template file is missing or unreadable,
+  // so a load-time derivation would leave nothing to fall back on. The
+  // drift-pinning test compares those facts on each side, so a legitimate
+  // prose edit survives while a dropped fact reds.
   const fallbackHeader = (mode) => {
     const intentKdLine = mode === "cleanup" || mode === "checkpoint" ? "" : "INTENT KD: {intent_kd}\n";
     const milestoneLine = mode === "swarm" ? "MILESTONE ID: {milestone_id}\n" : "";
@@ -615,6 +623,93 @@ function expandKdPaths(kdPathsValue, sessionId, generation) {
     if (!merged.includes(p)) merged.push(p);
   }
   return { value: merged.join(", "), hasToken, listedCount: merged.length };
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// A retired artifact is one whose frontmatter marks it superseded or
+// abandoned: status superseded/abandoned, a non-null superseded_by, or an
+// explicit abandonment flag. Retired artifacts are not live evidence for a
+// continuity choice, so the advisory treats them as absent.
+function isRetiredArtifact(content) {
+  const block = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!block) return false;
+  const field = (name) => {
+    const match = block[1].match(new RegExp(`^${name}\\s*:\\s*(.*)$`, "mi"));
+    return match ? match[1].trim().replace(/^["']|["']$/g, "") : null;
+  };
+  const status = (field("status") || "").toLowerCase();
+  if (status === "superseded" || status === "abandoned") return true;
+  const supersededBy = (field("superseded_by") || "").toLowerCase();
+  if (supersededBy && supersededBy !== "null" && supersededBy !== "~" && supersededBy !== "none") return true;
+  const abandoned = (field("abandoned") || "").toLowerCase();
+  return abandoned === "true" || abandoned === "yes" || abandoned === "1";
+}
+
+// Canonical identity for continuity comparison: an impl KD keys on the SWARM
+// registry row's milestone token, every other KD type on its fixed naming
+// stem. Raw path strings are never compared, so one artifact dispatched under
+// a different descriptive name still resolves to the same identity.
+function canonicalArtifactKey(kdPath, sessionId, milestoneId) {
+  const file = String(kdPath).split(/[\\/]/).pop() || "";
+  let stem = file.replace(/\.md$/i, "");
+  if (sessionId) {
+    stem = stem.replace(new RegExp(`-${escapeRegExp(sessionId)}(?:-gen\\d+)?$`, "i"), "");
+  }
+  stem = stem.replace(/-gen\d+$/i, "");
+  const lower = stem.toLowerCase();
+  if (lower.startsWith("impl-")) {
+    const rest = lower.slice("impl-".length);
+    const milestone = String(milestoneId || "").toLowerCase();
+    if (milestone && rest.startsWith(`${milestone}-`)) return `impl:${milestone}`;
+    return `impl:${rest.split("-")[0]}`;
+  }
+  return lower;
+}
+
+// Returns the on-disk path of a live current-session/current-generation
+// artifact matching the RESULT KD's canonical identity, or null when the
+// canonical artifact is absent or only retired versions exist.
+function findLiveCanonicalArtifact(resultKd, sessionId, generation, milestoneId) {
+  if (!resultKd || !sessionId) return null;
+  const wanted = canonicalArtifactKey(resultKd, sessionId, milestoneId);
+  for (const kdPath of listSessionKdPaths(sessionId, generation)) {
+    if (canonicalArtifactKey(kdPath, sessionId, milestoneId) !== wanted) continue;
+    let content;
+    try {
+      content = readFileSync(join(getKnowledgeDir(), kdPath.split("/").pop()), "utf8");
+    } catch (_) {
+      continue;
+    }
+    if (!isRetiredArtifact(content)) return kdPath;
+  }
+  return null;
+}
+
+// Compares the SCOPE continuity token against result_kd existence at the
+// current session/generation. Advisory only: returns the gate-record strings
+// to warn with, and never refuses a dispatch. A `fresh: new-task` token beside
+// a live canonical artifact, or a `same` token beside an absent or retired
+// one, is the mismatch the artifact-identity test decides.
+function continuityAdvisoryFindings(fields, generation) {
+  const scope = fields.scope || "";
+  const freshNewTask = /\bfresh:\s*new-task\b/i.test(scope);
+  const sameToken = /\bcontinuity\b[^.\n]{0,40}?\bsame\b/i.test(scope);
+  if (!fields.result_kd || !fields.session_id || (!freshNewTask && !sameToken)) return [];
+  const live = findLiveCanonicalArtifact(fields.result_kd, fields.session_id, generation, fields.milestone_id);
+  if (freshNewTask && live) {
+    return [
+      `CONTINUITY ADVISORY: SCOPE records \`fresh: new-task\` but a live current-session/current-generation artifact exists at the canonical name (${live}) — the artifact-identity test decides continuity \`same\` for a live artifact; dispatch proceeds`,
+    ];
+  }
+  if (sameToken && !live) {
+    return [
+      `CONTINUITY ADVISORY: SCOPE records \`same\` but no live current-session/current-generation artifact exists at the canonical name for ${fields.result_kd} — the artifact-identity test decides \`fresh: new-task\` for an absent or retired artifact; dispatch proceeds`,
+    ];
+  }
+  return [];
 }
 
 function validateKDPath(path) {
@@ -1050,6 +1145,19 @@ async function delegationGateServer(input, options) {
           if (expanded.listedCount < onDiskCount) {
             warn(`KD PATHS under-enumeration: ${expanded.listedCount} listed vs ${onDiskCount} on-disk lifecycle KDs for ${fields.session_id} — pass SESSION_KDS to enumerate every current-generation KD`);
           }
+        }
+      }
+
+      // Continuity-token advisory: compare the SCOPE continuity choice with the
+      // canonical artifact's on-disk state at the current session and
+      // generation. Non-blocking — a disagreeing token logs a gate record and
+      // the dispatch proceeds.
+      if (fields.result_kd && fields.session_id) {
+        const continuityGeneration = fields.generation !== undefined && fields.generation !== ""
+          ? fields.generation
+          : resolveLifecycleGeneration(fields.session_id);
+        for (const finding of continuityAdvisoryFindings(fields, continuityGeneration)) {
+          warn(finding);
         }
       }
 

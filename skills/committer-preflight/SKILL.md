@@ -32,7 +32,7 @@ Load this skill when dispatched in PREFLIGHT mode by the Overseer (Phase 2 — g
      - **Pull flow**: Apply the same default-branch pull flow as the clean-repo remote-configured path (steps 1-5 above), including the detached HEAD check.
      - **Restore**: The stash is popped in step 4 after the working branch is established.
 
-2. **Gitignore management** — Check if `.gitignore` exists. If not, create with project-appropriate patterns. If it exists, review and verify all standard gitignore patterns for the project's tech stack are included (e.g., `node_modules/`, `.env`, `*.log`, build output). Preserve all existing entries. Ensure `knowledge/` is listed in `.gitignore` so KDs are excluded from git tracking. Executable-verification residue rides the session temp directory the environment sanctions for temporary work. File-free scratch state rides the short-term memory note tools.
+2. **Gitignore management** — Check if `.gitignore` exists. If not, create with project-appropriate patterns. If it exists, review and verify all standard gitignore patterns for the project's tech stack are included (e.g., `node_modules/`, `.env`, `*.log`, build output). Preserve all existing entries. Ensure `knowledge/` is listed in `.gitignore` so KDs are excluded from git tracking. Ensure `.swarm/tmp/` is listed in `.gitignore` and the directory exists — it is the project-internal scratch surface, so executable-verification residue and proof fixtures land there without dirtying the tree. File-free scratch state rides the short-term memory note tools.
 
 3. **Ignore file management** — Check if `.ignore` exists. If not, create it. Add `!knowledge/` to `.ignore` so that OpenCode (and other editors) can still scan KDs despite them being gitignored. Preserve all existing entries.
 
@@ -52,6 +52,16 @@ Load this skill when dispatched in PREFLIGHT mode by the Overseer (Phase 2 — g
 5. **Stage and commit the ignore files** — Runs after the working branch is established and before every Exit path, including a same-branch PASS verdict and a branch-collision escalation. Escalation defers branch direction, not workspace setup.
    - **Create what is missing** — On a greenfield workspace the flow jumps from init straight to branch establishment, so create `.gitignore` and `.ignore` here under the rules of steps 2 and 3 before staging. In an existing repository, stage the files as they stand and preserve their existing entries.
    - **Stage and commit** — Stage `.gitignore` and `.ignore` and commit them during this run, so both are tracked in the HEAD of the checked-out branch and no ignore file is left untracked. Both files already tracked → nothing to stage and no empty commit. A file present but untracked → staged and committed here. A file the ignore rules exclude → record the conflict and its resolution path in the PREFLIGHT KD; resolve it by editing the ignoring pattern, then stage the file through the plain staging path — a force flag is rejected by the tool layer.
+
+## Workspace-Critical Inventory
+
+**Definition.** A **workspace-critical file** is workspace-present, index-absent, gitignored, user/operator-visible, and runtime-affecting: the live copy sits in the working tree, no index entry tracks it, an ignore rule keeps it out of git, the operator sees and edits it, and the runtime reads it. `opencode.json` is the live instance — the operator's local config produced by copying one of the tracked templates, ignored by the `.gitignore` rule.
+
+**Pre-merge diff step.** Before any `git merge` runs, diff the prospective merge tree against HEAD restricted to workspace-critical paths (`git merge-tree --write-tree HEAD <theirs>` output or equivalent), and list every removal or rename of a workspace-critical path in the report. Each entry carries a consequence line in the form *file, what changes, what breaks* — for example: `opencode.json — removed by the merge (renamed to opencode.json.zen.template) — the live config vanishes and agent nesting fails`. Index bookkeeping ("deleted in merge") leaves the consequence unstated.
+
+**Restore route.** When a merge has already removed or renamed a workspace-critical file, restore the live file from its tracked template (copy the template to the live path) before the next dispatch, then raise the consequence in the report so the operator sees what changed and what was restored.
+
+**Enforcement home.** This skill is the enforcement home of the workspace-critical rule. A shell-hook matcher on `git merge` inside compound commands is fragile, so the rule lives here and the Committer applies the pre-merge diff step on every merge.
 
 ## Branch Naming Convention
 

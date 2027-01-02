@@ -51,6 +51,12 @@ exploration KD names none.
 - Process: `knowledge/{{process-kd-file}}`
 - Intent: `knowledge/{{intent-kd-file}}`
 
+## Correction
+
+A user instruction that arrived after the INTENT window closed is recorded here: state the instruction, its disposition, and whether the delivered artifact complies with it.
+
+- {{instruction}} — {{disposition}}; delivered artifact {{complies | requires follow-up}}
+
 ## Open Items
 
 - {{Unresolved issues or known limitations}}

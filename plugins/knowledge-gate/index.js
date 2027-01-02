@@ -12,6 +12,16 @@
 // 3. Issue surfacing — scans knowledge/issues/ for open items in every phase
 //    and appends the Triage-Notes directive only while the phase is INTENT
 //
+// Store-routing guard: the `tool.execute.before` hook runs over the registered
+// tool surfaces and refuses a direct store write from a role outside that
+// store's curator before the tool runs. Curator-route tools write through
+// their own handlers, and every other channel is outside the hook by
+// construction — a shell command that reaches a store path runs unguarded.
+// The routing rule therefore binds behaviour on every channel, while the hook
+// covers the calls it observes; the guard lives on this plugin's own surface
+// while AGENTS.md carries the all-agent rule that store writes route through
+// the gate's issue and memory tools.
+//
 // Debug enablement (sentinel-first): set KNOWLEDGE_GATE_DEBUG=1 in the
 // environment to enable, or create the `.debug` sentinel file next to the
 // plugin at plugins/knowledge-gate/.debug (absolute: join(PLUGIN_DIR,
@@ -31,7 +41,7 @@
 // enabled, a timestamped pid-attributed `gate loaded` line is appended to
 // the log. Write/mkdir failures are counted via getDroppedLogCount() and
 // surfaced in the enablement state — never silently dropped, never stderr.
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, existsSync, unlinkSync } from "fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, existsSync, unlinkSync } from "fs";
 import { join, dirname, basename, resolve, relative, isAbsolute, sep } from "path";
 import { fileURLToPath } from "url";
 // Tool definitions below are plain { description, args, execute } objects —
@@ -42,6 +52,60 @@ import { fileURLToPath } from "url";
 // itself is manual via validateMemoryEntry/validateIssue. The shape stays
 // intact for both the server() return map and the V2 setup() adapter below.
 import { Plugin } from "@opencode/plugin";
+
+// Agent role names — one home for "every agent role" checks (issue_read
+// reachability and recommendation provenance) and the memory tag taxonomy.
+const AGENT_ROLES = ["overseer", "scribe", "analyzer", "artisan", "inspector", "committer", "explorer", "pathfinder", "spec-weaver", "habit-builder"];
+
+// Issue record schema — the single source of truth for the issue_write keys,
+// the issue_update mutable field set, validation, and frontmatter
+// serialization. Deriving the tool surface from one declaration keeps a key
+// the record declares from being missing at the boundary (severity) and a
+// key the record does not declare from being silently dropped.
+//   required    — required at creation (issue_write)
+//   mutable     — frontmatter field issue_update.changes accepts
+//   writeEnum   — creation-time enum override when narrower than update
+//   bodySection — optional body field serialized under `## <heading>`
+const ISSUE_RECORD_SCHEMA = {
+  id: { type: "integer" },
+  title: { type: "string", required: true },
+  severity: { type: "string", enum: ["high", "medium", "low"], required: true, mutable: true },
+  status: { type: "string", enum: ["open", "resolved"], writeEnum: ["open"], required: true, mutable: true },
+  created: { type: "string", required: true },
+  session: { type: "string", required: true },
+  assigned_to: { type: ["string", "null"], mutable: true },
+  tags: { type: "array", items: "string", mutable: true },
+  scope: { type: "string", enum: ["project", "generic", "swarm"], required: true },
+  recommended_by: { type: "string", mutable: true },
+  recommendation: { type: "string", mutable: true },
+  description: { type: "string", bodySection: "Description" },
+  source_kd_reference: { type: "string", bodySection: "Source KD Reference" },
+  recommended_fix: { type: "string", bodySection: "Recommended Fix" },
+  acceptance_criteria: { type: "string", bodySection: "Acceptance Criteria" },
+};
+
+const ISSUE_WRITE_KEYS = Object.keys(ISSUE_RECORD_SCHEMA);
+const ISSUE_REQUIRED_WRITE_KEYS = ISSUE_WRITE_KEYS.filter(k => ISSUE_RECORD_SCHEMA[k].required);
+const ISSUE_MUTABLE_KEYS = ISSUE_WRITE_KEYS.filter(k => ISSUE_RECORD_SCHEMA[k].mutable);
+const ISSUE_FRONTMATTER_FIELDS = ISSUE_WRITE_KEYS.filter(k => !ISSUE_RECORD_SCHEMA[k].bodySection);
+const ISSUE_BODY_FIELDS = ISSUE_WRITE_KEYS
+  .filter(k => ISSUE_RECORD_SCHEMA[k].bodySection)
+  .map(k => [k, ISSUE_RECORD_SCHEMA[k].bodySection]);
+// Update-only change keys: not frontmatter fields of the record, but part of
+// the update surface whose existing behavior is unchanged.
+const ISSUE_UPDATE_ONLY_KEYS = ["resolution", "append_section"];
+const ISSUE_CHANGE_KEYS = [...ISSUE_MUTABLE_KEYS, ...ISSUE_UPDATE_ONLY_KEYS];
+
+// JSON-schema fragment for one issue field. `mode` selects the creation-time
+// enum override where the record narrows an update enum (`status: open`).
+function issueJsonSchema(key, mode = "write") {
+  const spec = ISSUE_RECORD_SCHEMA[key];
+  const out = { type: spec.type };
+  const enumValues = mode === "write" && spec.writeEnum ? spec.writeEnum : spec.enum;
+  if (enumValues) out.enum = enumValues;
+  if (spec.items) out.items = { type: spec.items };
+  return out;
+}
 
 // V2 JSON Schemas for the 12 knowledge-gate tools, also referenced as each
 // tool definition's `args` below.
@@ -116,23 +180,9 @@ const V2_SCHEMAS = {
     properties: {
       issue: {
         type: "object",
-        properties: {
-          id: { type: "integer" },
-          title: { type: "string" },
-          severity: { type: "string", enum: ["high", "medium", "low"] },
-          status: { type: "string", enum: ["open"] },
-          created: { type: "string" },
-          session: { type: "string" },
-          assigned_to: { type: ["string", "null"] },
-          tags: { type: "array", items: { type: "string" } },
-          scope: { type: "string", enum: ["project", "generic", "swarm"] },
-          description: { type: "string" },
-          source_kd_reference: { type: "string" },
-          recommended_fix: { type: "string" },
-          acceptance_criteria: { type: "string" },
-        },
-        required: ["title", "severity", "status", "created", "session", "scope"],
-        additionalProperties: true,
+        properties: Object.fromEntries(ISSUE_WRITE_KEYS.map(k => [k, issueJsonSchema(k, "write")])),
+        required: ISSUE_REQUIRED_WRITE_KEYS,
+        additionalProperties: false,
       },
       project_name: { type: "string" },
     },
@@ -147,9 +197,8 @@ const V2_SCHEMAS = {
       changes: {
         type: "object",
         properties: {
-          status: { type: "string", enum: ["open", "resolved"] },
+          ...Object.fromEntries(ISSUE_MUTABLE_KEYS.map(k => [k, issueJsonSchema(k, "update")])),
           resolution: { type: "string" },
-          assigned_to: { type: ["string", "null"] },
           append_section: {
             type: "object",
             properties: {
@@ -273,15 +322,28 @@ function storeDirFor(kind, storeRoot) {
   return join(storeRoot, "knowledge", kind);
 }
 
-// Issue curator set: the roles holding an `issue_read` grant in `agents/`,
-// which are the roles that curate the issue stores. The executor checks this
-// set before any store access and both descriptions advertise it, so the
-// advertised reach never exceeds the enforced one.
+// Issue curator set: the roles that curate the issue stores (the
+// `issue_write`/`issue_update`/`issue_move` handlers gate on this set). Every
+// agent role reads through `issue_read`; non-agent callers are refused before
+// any store access. The executor checks this set before any store mutation
+// and each write handler's description advertises it, so the advertised reach
+// never exceeds the enforced one.
 const ISSUE_CURATORS = ["habit-builder"];
 const ISSUE_CURATOR_LABEL = "Habit Builder";
 
 function isIssueCurator(agent) {
   return ISSUE_CURATORS.includes(agent);
+}
+
+function isAgentRole(agent) {
+  return AGENT_ROLES.includes(agent);
+}
+
+// `recommended_by` names who recommended the disposition: the user, or a
+// specific agent role.
+function isValidRecommendedBy(value) {
+  return value === "user"
+    || (typeof value === "string" && value.startsWith("agent:") && AGENT_ROLES.includes(value.slice("agent:".length)));
 }
 
 // Config-store dirs (swarm scope) — the historical single-store defaults,
@@ -592,7 +654,7 @@ emitLoadSignal(getEnablementState());
  */
 const TAG_TAXONOMY = {
   plugin: ["protocol-gate", "delegation-gate", "knowledge-gate"],
-  agent: ["overseer", "scribe", "analyzer", "artisan", "inspector", "committer", "explorer", "pathfinder", "spec-weaver", "habit-builder"],
+  agent: AGENT_ROLES,
   mode: ["explore", "investigate", "align", "decompose", "swarm", "review", "extract", "evolve"],
   domain: ["permissions", "auth", "state-machine", "phase-transition", "bug", "testing", "commit", "template", "scope", "lifecycle", "regression", "cache", "injection", "hook", "schema", "validation"],
   severity: ["critical", "major", "minor"],
@@ -904,6 +966,13 @@ function issueNumericId(issue) {
   return Number.isNaN(num) ? Number.MAX_SAFE_INTEGER : num;
 }
 
+// Injected issue line shared by both injection builders: one line carrying
+// the disposition and its provenance beside the title, with `none` defaults
+// when the record has no recommendation so the shape stays stable.
+function formatInjectedIssueLine(issue) {
+  return `- [${issue.scope}/${issue.id}] (${issue.severity}) ${issue.title} — assigned to ${issue.assigned_to || "unassigned"} — disposition: ${issue.recommendation || "none"} [recommended by: ${issue.recommended_by || "none"}]`;
+}
+
 // Bounded injection: positive integer → first N issues in the given
 // (already severity-sorted) order; undefined/0/invalid → no cap. Shared by
 // scanOpenIssues({ cap }) and the overseer branch's env-derived cap.
@@ -1016,14 +1085,21 @@ function validateIssue(issue) {
   if (!issue || typeof issue !== "object") {
     return { valid: false, error: "Issue must be a non-null object" };
   }
+  // The accepted write keys are the issue-record schema: an undeclared key is
+  // a loud error naming the key, never a silent no-op.
+  for (const key of Object.keys(issue)) {
+    if (!Object.prototype.hasOwnProperty.call(ISSUE_RECORD_SCHEMA, key)) {
+      return { valid: false, error: `Unknown issue key "${key}" — declared keys are ${ISSUE_WRITE_KEYS.join(", ")}` };
+    }
+  }
   if (issue.id !== undefined && (!Number.isInteger(issue.id) || issue.id < 1)) {
     return { valid: false, error: `id must be a positive integer, got "${issue.id}"` };
   }
   if (typeof issue.title !== "string" || !issue.title.trim()) {
     return { valid: false, error: "title must be a non-empty string" };
   }
-  if (!["high", "medium", "low"].includes(issue.severity)) {
-    return { valid: false, error: `severity must be one of: high, medium, low, got "${issue.severity}"` };
+  if (!ISSUE_RECORD_SCHEMA.severity.enum.includes(issue.severity)) {
+    return { valid: false, error: `severity must be one of: ${ISSUE_RECORD_SCHEMA.severity.enum.join(", ")}, got "${issue.severity}"` };
   }
   if (issue.status !== undefined && issue.status !== "open") {
     return { valid: false, error: `status must be "open" at creation, got "${issue.status}"` };
@@ -1043,12 +1119,28 @@ function validateIssue(issue) {
   if (issue.scope !== "project" && issue.scope !== "generic" && issue.scope !== "swarm") {
     return { valid: false, error: `scope must be one of: project, generic, swarm, got "${issue.scope}"` };
   }
-  for (const field of ["description", "source_kd_reference", "recommended_fix", "acceptance_criteria"]) {
+  if (issue.recommended_by !== undefined && !isValidRecommendedBy(issue.recommended_by)) {
+    return { valid: false, error: `recommended_by must be "user" or "agent:<role>" (role one of: ${AGENT_ROLES.join(", ")}), got "${issue.recommended_by}"` };
+  }
+  if (issue.recommendation !== undefined && (typeof issue.recommendation !== "string" || /[\r\n]/.test(issue.recommendation))) {
+    return { valid: false, error: "recommendation must be a one-line string" };
+  }
+  for (const [field] of ISSUE_BODY_FIELDS) {
     if (issue[field] !== undefined && typeof issue[field] !== "string") {
       return { valid: false, error: `${field} must be a string` };
     }
   }
   return { valid: true };
+}
+
+// Serializes one frontmatter line from the schema field kind: free text is
+// quoted so parseIssueFile round-trips it, arrays render as inline lists,
+// token fields render plain.
+function serializeIssueFrontmatterField(key, value) {
+  if (key === "title" || key === "recommendation") return `${key}: ${JSON.stringify(value)}`;
+  if (key === "assigned_to") return `assigned_to: ${value === null ? "" : JSON.stringify(value)}`;
+  if (key === "tags") return `tags: [${value.join(", ")}]`;
+  return `${key}: ${value}`;
 }
 
 /**
@@ -1059,15 +1151,10 @@ function validateIssue(issue) {
  */
 function serializeIssueFile(doc, bodySections = []) {
   const lines = ["---"];
-  lines.push(`id: ${doc.id}`);
-  lines.push(`title: ${JSON.stringify(doc.title)}`);
-  lines.push(`severity: ${doc.severity}`);
-  lines.push(`status: ${doc.status}`);
-  lines.push(`created: ${doc.created}`);
-  lines.push(`session: ${doc.session}`);
-  if (doc.assigned_to !== undefined) lines.push(`assigned_to: ${JSON.stringify(doc.assigned_to)}`);
-  if (doc.tags !== undefined) lines.push(`tags: [${doc.tags.join(", ")}]`);
-  lines.push(`scope: ${doc.scope}`);
+  for (const key of ISSUE_FRONTMATTER_FIELDS) {
+    if (doc[key] === undefined) continue;
+    lines.push(serializeIssueFrontmatterField(key, doc[key]));
+  }
   lines.push("---");
   lines.push("");
   lines.push(`# Issue ${doc.id}: ${doc.title}`);
@@ -2011,7 +2098,7 @@ async function knowledgeGateServer(input, options) {
         }
       },
       issue_write: {
-        description: "Write a validated issue to the store named by scope (project|generic|swarm). Only Habit Builder may write. Args: issue (object with fields: id (optional), title, severity, status, created, session, assigned_to, tags, scope, description, source_kd_reference, recommended_fix, acceptance_criteria), project_name (optional — overrides the project subfolder when scope is project). Validates schema, auto-assigns per-store numeric ID, and writes {store}/knowledge/issues/issue-{N}.md with scope persisted in frontmatter.",
+        description: "Write a validated issue to the store named by scope (project|generic|swarm). Only Habit Builder may write. Args: issue (object with fields derived from the issue-record schema: id (optional), title, severity, status, created, session, assigned_to, tags, scope, recommended_by, recommendation, description, source_kd_reference, recommended_fix, acceptance_criteria), project_name (optional — overrides the project subfolder when scope is project). Unknown keys are rejected with an error naming the key. Validates schema, auto-assigns per-store numeric ID, and writes {store}/knowledge/issues/issue-{N}.md with scope persisted in frontmatter.",
         args: V2_SCHEMAS.issue_write,
         async execute(args, context) {
           const issue = args.issue;
@@ -2048,23 +2135,23 @@ async function knowledgeGateServer(input, options) {
           // otherwise max(id)+1 within the target store.
           const id = issue.id !== undefined ? issue.id : getNextIssueIdForStore(issuesDir);
 
-          const issueDoc = {
-            id,
-            title: issue.title,
-            severity: issue.severity,
-            status: "open",
-            created: issue.created,
-            session: issue.session,
-            scope: issue.scope
-          };
-          if (issue.assigned_to !== undefined && issue.assigned_to !== null) issueDoc.assigned_to = issue.assigned_to;
-          if (issue.tags !== undefined) issueDoc.tags = issue.tags;
+          // Persisted frontmatter derived from the schema field order; status
+          // is open at creation and null assigned_to is omitted (unchanged).
+          const issueDoc = {};
+          for (const key of ISSUE_FRONTMATTER_FIELDS) {
+            if (key === "id") { issueDoc.id = id; continue; }
+            if (key === "status") { issueDoc.status = "open"; continue; }
+            if (issue[key] === undefined) continue;
+            if (key === "assigned_to" && issue[key] === null) continue;
+            issueDoc[key] = issue[key];
+          }
 
-          const bodySections = [];
-          if (issue.description !== undefined) bodySections.push(["Description", issue.description]);
-          if (issue.source_kd_reference !== undefined) bodySections.push(["Source KD Reference", issue.source_kd_reference]);
-          if (issue.recommended_fix !== undefined) bodySections.push(["Recommended Fix", issue.recommended_fix]);
-          if (issue.acceptance_criteria !== undefined) bodySections.push(["Acceptance Criteria", issue.acceptance_criteria]);
+          // Body sections derived from the schema's bodySection fields in
+          // declaration order (Description, Source KD Reference, Recommended
+          // Fix, Acceptance Criteria).
+          const bodySections = ISSUE_BODY_FIELDS
+            .filter(([field]) => issue[field] !== undefined)
+            .map(([field, heading]) => [heading, issue[field]]);
 
           const filePath = join(issuesDir, `issue-${id}.md`);
           try {
@@ -2078,7 +2165,7 @@ async function knowledgeGateServer(input, options) {
         }
       },
       issue_update: {
-        description: "Update an existing issue in the store named by scope. Only Habit Builder may update. Args: id (number), scope (required project|generic|swarm), changes (object with any of: status, resolution, assigned_to, append_section {heading, body}), project_name (optional — overrides the project subfolder when scope is project). Flipping status to resolved and/or passing a resolution closes the issue: status flips and a ## Resolution (YYYY-MM-DD) section is appended. append_section appends a ## heading section with the supplied body, leaving the frontmatter and every pre-existing body byte untouched and the status unchanged; appending to a resolved issue requires status in the same call. Any other changes key is an error naming the key. Returns { message, id, path } — plus byte_delta { before, after, appended } on an append — or { error }.",
+        description: "Update an existing issue in the store named by scope. Only Habit Builder may update. Args: id (number), scope (required project|generic|swarm), changes (object with any mutable field declared by the issue-record schema — status, severity, assigned_to, tags, recommended_by, recommendation — plus resolution and append_section {heading, body}), project_name (optional — overrides the project subfolder when scope is project). Flipping status to resolved and/or passing a resolution closes the issue: status flips and a ## Resolution (YYYY-MM-DD) section is appended. append_section appends a ## heading section with the supplied body, leaving the frontmatter and every pre-existing body byte untouched and the status unchanged; appending to a resolved issue requires status in the same call. Any other changes key is an error naming the key. Returns { message, id, path } — plus byte_delta { before, after, appended } on an append — or { error }.",
         args: V2_SCHEMAS.issue_update,
         async execute(args, context) {
           const { id, scope, changes, project_name } = args;
@@ -2102,10 +2189,11 @@ async function knowledgeGateServer(input, options) {
           if (!changes || typeof changes !== "object") {
             return JSON.stringify({ error: "changes must be an object" });
           }
-          // An unknown key is a hard error naming the key: the executor reads
-          // exactly the declared keys, so an undeclared key would otherwise
-          // vanish behind a success response.
-          const declaredChangeKeys = ["status", "resolution", "assigned_to", "append_section"];
+          // An unknown key is a hard error naming the key: the declared change
+          // keys derive from the issue-record schema (every mutable frontmatter
+          // field plus the update-only verbs), so an undeclared key cannot
+          // vanish behind a success response and no mutable field is missing.
+          const declaredChangeKeys = ISSUE_CHANGE_KEYS;
           for (const key of Object.keys(changes)) {
             if (!declaredChangeKeys.includes(key)) {
               debug(`issue_update: rejected unknown changes key "${key}"`);
@@ -2114,14 +2202,26 @@ async function knowledgeGateServer(input, options) {
               });
             }
           }
-          if (changes.status !== undefined && !["open", "resolved"].includes(changes.status)) {
+          if (changes.status !== undefined && !ISSUE_RECORD_SCHEMA.status.enum.includes(changes.status)) {
             return JSON.stringify({ error: `status must be "open" or "resolved", got "${changes.status}"` });
+          }
+          if (changes.severity !== undefined && !ISSUE_RECORD_SCHEMA.severity.enum.includes(changes.severity)) {
+            return JSON.stringify({ error: `severity must be one of: ${ISSUE_RECORD_SCHEMA.severity.enum.join(", ")}, got "${changes.severity}"` });
           }
           if (changes.resolution !== undefined && typeof changes.resolution !== "string") {
             return JSON.stringify({ error: "resolution must be a string" });
           }
           if (changes.assigned_to !== undefined && changes.assigned_to !== null && typeof changes.assigned_to !== "string") {
             return JSON.stringify({ error: "assigned_to must be a string or null" });
+          }
+          if (changes.tags !== undefined && (!Array.isArray(changes.tags) || changes.tags.some(t => typeof t !== "string"))) {
+            return JSON.stringify({ error: "tags must be an array of strings" });
+          }
+          if (changes.recommended_by !== undefined && !isValidRecommendedBy(changes.recommended_by)) {
+            return JSON.stringify({ error: `recommended_by must be "user" or "agent:<role>" (role one of: ${AGENT_ROLES.join(", ")}), got "${changes.recommended_by}"` });
+          }
+          if (changes.recommendation !== undefined && (typeof changes.recommendation !== "string" || /[\r\n]/.test(changes.recommendation))) {
+            return JSON.stringify({ error: "recommendation must be a one-line string" });
           }
           const appendSection = changes.append_section;
           if (appendSection !== undefined) {
@@ -2135,7 +2235,18 @@ async function knowledgeGateServer(input, options) {
               return JSON.stringify({ error: "append_section.body must be a string" });
             }
           }
-          if (changes.status === undefined && changes.resolution === undefined && changes.assigned_to === undefined && appendSection === undefined) {
+          // Frontmatter writes derived from the mutable schema fields present
+          // in `changes`; a resolution implies closing (unchanged).
+          const frontmatterUpdates = {};
+          for (const key of Object.keys(changes)) {
+            if (ISSUE_RECORD_SCHEMA[key]?.mutable && changes[key] !== undefined) {
+              frontmatterUpdates[key] = changes[key];
+            }
+          }
+          if (changes.status === undefined && changes.resolution !== undefined) {
+            frontmatterUpdates.status = "resolved";
+          }
+          if (Object.keys(frontmatterUpdates).length === 0 && appendSection === undefined) {
             return JSON.stringify({ error: "Nothing to update" });
           }
 
@@ -2175,29 +2286,26 @@ async function knowledgeGateServer(input, options) {
             }
           }
 
-          // Surgical frontmatter update: replace only the touched lines and
-          // keep every other frontmatter field byte-identical, so the issue
-          // schema is preserved. A resolution implies closing.
-          const newStatus = changes.status !== undefined ? changes.status : (changes.resolution !== undefined ? "resolved" : null);
+          // Surgical frontmatter update: replace only the lines for the
+          // fields in `frontmatterUpdates` (each derived from the mutable
+          // schema set) and keep every other frontmatter field byte-identical,
+          // so the issue schema is preserved. A field not yet present in the
+          // frontmatter is appended.
           const outLines = [];
-          let statusReplaced = false;
-          let assignedReplaced = false;
+          const replacedKeys = new Set();
           for (const line of fmMatch[1].split("\n")) {
-            if (newStatus !== null && /^status:/.test(line)) {
-              outLines.push(`status: ${newStatus}`);
-              statusReplaced = true;
-              continue;
-            }
-            if (changes.assigned_to !== undefined && /^assigned_to:/.test(line)) {
-              outLines.push(`assigned_to: ${changes.assigned_to === null ? "" : JSON.stringify(changes.assigned_to)}`);
-              assignedReplaced = true;
+            const keyMatch = line.match(/^(\w+):/);
+            if (keyMatch && Object.prototype.hasOwnProperty.call(frontmatterUpdates, keyMatch[1])) {
+              outLines.push(serializeIssueFrontmatterField(keyMatch[1], frontmatterUpdates[keyMatch[1]]));
+              replacedKeys.add(keyMatch[1]);
               continue;
             }
             outLines.push(line);
           }
-          if (newStatus !== null && !statusReplaced) outLines.push(`status: ${newStatus}`);
-          if (changes.assigned_to !== undefined && !assignedReplaced) {
-            outLines.push(`assigned_to: ${changes.assigned_to === null ? "" : JSON.stringify(changes.assigned_to)}`);
+          for (const key of Object.keys(frontmatterUpdates)) {
+            if (!replacedKeys.has(key)) {
+              outLines.push(serializeIssueFrontmatterField(key, frontmatterUpdates[key]));
+            }
           }
 
           const appendText = appendSection !== undefined
@@ -2209,7 +2317,7 @@ async function knowledgeGateServer(input, options) {
             // Byte-preserving path: the bytes after the frontmatter are sliced
             // verbatim instead of normalized, so every pre-existing body byte
             // survives the append and the append is the only change.
-            const frontmatterBlock = newStatus !== null || changes.assigned_to !== undefined
+            const frontmatterBlock = Object.keys(frontmatterUpdates).length > 0
               ? `---\n${outLines.join("\n")}\n---`
               : fmMatch[0];
             newContent = frontmatterBlock + raw.slice(fmMatch[0].length) + appendText;
@@ -2224,7 +2332,7 @@ async function knowledgeGateServer(input, options) {
 
           try {
             writeFileSync(found.filePath, newContent, "utf8");
-            debug(`issue_update: updated ${found.filePath} (status ${newStatus || "unchanged"})`);
+            debug(`issue_update: updated ${found.filePath} (status ${frontmatterUpdates.status || "unchanged"})`);
             const response = { message: "Issue updated", id, path: found.filePath };
             if (appendSection !== undefined) {
               response.byte_delta = {
@@ -2365,22 +2473,22 @@ async function knowledgeGateServer(input, options) {
         }
       },
       issue_read: {
-        description: "Read an issue from the store named by scope (project|generic|swarm). Only Habit Builder may read — the role that curates the issue stores; callers outside that set are refused before any store access. Args: id (number, required), scope (required project|generic|swarm — the store to search), project_name (optional — overrides the project subfolder when scope is project). Reads the issue file from the scope's store and returns the full issue (frontmatter fields plus body sections: Description, Source KD Reference, Recommended Fix, Acceptance Criteria, Resolution). Returns the issue object or { error }.",
+        description: "Read an issue from the store named by scope (project|generic|swarm). Every agent role may read — the issue stores are read through this gate tool; non-agent callers are refused before any store access. Args: id (number, required), scope (required project|generic|swarm — the store to search), project_name (optional — overrides the project subfolder when scope is project). Reads the issue file from the scope's store and returns the full issue (frontmatter fields plus body sections: Description, Source KD Reference, Recommended Fix, Acceptance Criteria, Resolution). Returns the issue object or { error }.",
         args: V2_SCHEMAS.issue_read,
         async execute(args, context) {
           const { id, scope, project_name } = args;
           const agent = (context.agent || sessionAgentMap.get(context.sessionID) || "").toLowerCase();
 
           // Authorization precedes argument validation and every store access:
-          // a caller outside the curator set learns nothing about the store,
-          // not even which ids exist.
-          if (!isIssueCurator(agent)) {
+          // a non-agent caller learns nothing about the store, not even which
+          // ids exist. Every agent role is admitted to read.
+          if (!isAgentRole(agent)) {
             const store = scope || "(unspecified)";
             const caller = agent || "unknown";
             gateRecordEvent(
               "ISSUE_READ_REFUSED",
               [["agent", caller], ["store", store]],
-              "caller outside the curator set",
+              "caller is not an agent role",
               `issue_read_refused|${caller}|${store}`
             );
             return JSON.stringify({
@@ -2883,9 +2991,49 @@ async function knowledgeGateServer(input, options) {
       return "";
     }
 
+    // Chosen option: resolve the real path of the target's nearest existing
+    // ancestor and of the store root before answering containment.
+    // Alternative: lexical comparison alone; a symlink placed outside a store
+    // pointing into it carries a foreign lexical path while the write lands on
+    // store bytes. Deciding property: containment of the bytes the write
+    // actually reaches, so lexical resolution stays the fast path and the
+    // real path decides when the lexical forms do not match.
+    function realPathOfNearestExisting(targetPath) {
+      let current = resolve(targetPath);
+      const tail = [];
+      for (;;) {
+        try {
+          const real = realpathSync(current);
+          return tail.length === 0 ? real : join(real, ...tail.reverse());
+        } catch (_) {
+          const parent = dirname(current);
+          if (parent === current) return resolve(targetPath);
+          tail.push(basename(current));
+          current = parent;
+        }
+      }
+    }
+
     function isWithinStoreDir(filePath, dir) {
       const base = resolve(dir);
-      return filePath === base || filePath.startsWith(base + sep);
+      if (filePath === base || filePath.startsWith(base + sep)) return true;
+      const realBase = realPathOfNearestExisting(base);
+      const realTarget = realPathOfNearestExisting(filePath);
+      return realTarget === realBase || realTarget.startsWith(realBase + sep);
+    }
+
+    // Chosen option: also treat paths under the config store's projects tree
+    // as project-store targets. Alternative: rely on the helper-derived
+    // directories only; a namespace created after server init would then
+    // escape the guard, and coverage is the deciding property.
+    function projectStoreKindForPath(candidatePath, projectsRoot) {
+      const rel = relative(projectsRoot, candidatePath);
+      if (rel && rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel)) {
+        const segments = rel.split(sep);
+        if (segments.length >= 2 && segments[1] === "issues") return "issue";
+        if (segments.length >= 2 && segments[1] === "memory") return "memory";
+      }
+      return null;
     }
 
     function storeKindForPath(filePath) {
@@ -2893,18 +3041,10 @@ async function knowledgeGateServer(input, options) {
         if (isWithinStoreDir(filePath, issuesDirForScope(scope))) return "issue";
         if (isWithinStoreDir(filePath, memoryDirForScope(scope))) return "memory";
       }
-      // Chosen option: also treat paths under the config store's projects
-      // tree as project-store targets. Alternative: rely on the helper-derived
-      // directories only; a namespace created after server init would then
-      // escape the guard, and coverage is the deciding property.
       const projectsRoot = join(CONFIG_STORE_ROOT, "knowledge", "projects");
-      const rel = relative(projectsRoot, filePath);
-      if (rel && rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel)) {
-        const segments = rel.split(sep);
-        if (segments.length >= 2 && segments[1] === "issues") return "issue";
-        if (segments.length >= 2 && segments[1] === "memory") return "memory";
-      }
-      return null;
+      const directKind = projectStoreKindForPath(filePath, projectsRoot);
+      if (directKind) return directKind;
+      return projectStoreKindForPath(realPathOfNearestExisting(filePath), realPathOfNearestExisting(projectsRoot));
     }
 
     // Chosen option: resolve relative targets against the config root and the
@@ -3070,9 +3210,7 @@ async function knowledgeGateServer(input, options) {
         // correct store via issue_update.
         const mergedIssues = scanOpenIssuesWorkspaceAware();
         if (mergedIssues.length > 0) {
-          const issueSummary = mergedIssues.map(i =>
-            `- [${i.scope}/${i.id}] (${i.severity}) ${i.title} — assigned to ${i.assigned_to || "unassigned"}`
-          ).join("\n");
+          const issueSummary = mergedIssues.map(formatInjectedIssueLine).join("\n");
           output.system.push(
             `[Knowledge Gate] Open issues detected:\n${issueSummary}\n` +
             `Apply the Close Issues step (agents/habit-builder.md step 6): for each open issue ` +
@@ -3108,9 +3246,7 @@ async function knowledgeGateServer(input, options) {
         const phase = readLifecyclePhase(sessionID);
         debug(`systemTransform: Overseer issue scan — scanned=${scanned.length} filtered=${filtered.length} capped=${capped.length} injected=${injected} phase=${phase ?? "unknown"}`);
         if (injected > 0) {
-          const issueSummary = capped.map(i =>
-            `- [${i.scope}/${i.id}] (${i.severity}) ${i.title} — assigned to ${i.assigned_to || "unassigned"}`
-          ).join("\n");
+          const issueSummary = capped.map(formatInjectedIssueLine).join("\n");
           // The machine-checkable marker line starts the injected block.
           // {count} equals the number of lines actually injected (post
           // audience-filter/cap) so an INTENT KD transcription can be verified

@@ -79,3 +79,10 @@ _This section is optional — include it when friction was encountered during wo
 ## KD Supersession Convention
 
 When superseding an impl KD, write the new canonical file FIRST, then rename the old one to `.superseded.md`. The canonical path stays occupied, so the SWARM→VERIFY gate does not stall on a missing impl KD. Remove the old file after the new one is committed to disk.
+
+## References
+
+Runtime KDs are cleanup targets, so a claim that has to outlive the lifecycle names at least one durable substitute — a commit, an issue record, a memory entry, a report, or a tracked file — beside its runtime pointer.
+
+- {{durable substitute carrying the claim}}
+- {{runtime KD path: the pointer to the substitute}}

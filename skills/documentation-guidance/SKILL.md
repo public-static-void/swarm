@@ -33,6 +33,7 @@ A reader arrives with the alternative already in mind — the obvious loop, the 
 - **A deviation rationale belongs in the decision record**, which states the context, the decision, and the consequence.
 - **A contract change lands in the document that owns the contract.** The document named for the contract states the new contract in full, and its readers find the current behavior there.
 - **The documented subject stays the artifact.** The document speaks about the API, the module, the service; the work that produced it lives in the knowledge documents.
+- **Frame each behavioral instruction as the expected action.** A prohibition names the conduct to stop and leaves the action the reader performs to be inferred; the stated expected action is the contract the reader follows directly.
 
 ## Technical Language
 

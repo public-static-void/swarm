@@ -1216,6 +1216,133 @@ KD PATHS: knowledge/plan-foo.md`;
     });
   });
 
+  describe("Continuity Token Advisory", () => {
+    // The advisory compares the SCOPE continuity choice with the canonical
+    // artifact on disk at the current session and generation. It logs a gate
+    // record on a mismatch and never refuses the dispatch.
+    const SID = "ses_contadv";
+    const GEN = 4;
+    let knowledgeDir;
+    let stateDir;
+    let priorKnowledgeDir;
+    let priorStateDir;
+    const readLog = () => {
+      try { return readFileSync(join(logDir, "delegation-gate.log"), "utf8"); } catch (_) { return ""; }
+    };
+
+    beforeAll(() => {
+      priorKnowledgeDir = process.env.PROTOCOL_GATE_KNOWLEDGE_DIR;
+      priorStateDir = process.env.PROTOCOL_GATE_STATE_DIR;
+      stateDir = mkdtempSync(join(tmpdir(), "delegation-gate-continuity-state-"));
+      process.env.PROTOCOL_GATE_STATE_DIR = stateDir;
+    });
+
+    afterAll(() => {
+      if (priorKnowledgeDir === undefined) delete process.env.PROTOCOL_GATE_KNOWLEDGE_DIR;
+      else process.env.PROTOCOL_GATE_KNOWLEDGE_DIR = priorKnowledgeDir;
+      if (priorStateDir === undefined) delete process.env.PROTOCOL_GATE_STATE_DIR;
+      else process.env.PROTOCOL_GATE_STATE_DIR = priorStateDir;
+      rmSync(stateDir, { recursive: true, force: true });
+    });
+
+    beforeEach(() => {
+      process.env.DELEGATION_GATE_DEBUG = "1";
+      knowledgeDir = mkdtempSync(join(tmpdir(), "delegation-gate-continuity-"));
+      process.env.PROTOCOL_GATE_KNOWLEDGE_DIR = knowledgeDir;
+      try { rmSync(join(logDir, "delegation-gate.log")); } catch (_) {}
+    });
+
+    afterEach(() => {
+      rmSync(knowledgeDir, { recursive: true, force: true });
+    });
+
+    const writeKd = (name, frontmatter = "status: draft\nsuperseded_by: null") =>
+      writeFileSync(join(knowledgeDir, name), `---\ntitle: t\n${frontmatter}\n---\nbody\n`);
+
+    const dispatchSwarm = async ({ milestone, scope, resultKd }) => {
+      const lines = [
+        "AGENT: artisan",
+        "MODE: swarm",
+        `MILESTONE ID: ${milestone}`,
+        "INTENT KD: knowledge/intent-foo.md",
+        "SESSION DATE: 2026-12-24",
+        `SESSION ID: ${SID}`,
+        `GENERATION: ${GEN}`,
+        `SCOPE: ${scope}`,
+        `RESULT KD: ${resultKd}`,
+        "KD PATHS: knowledge/plan-foo.md",
+      ];
+      const output = { args: { prompt: lines.join("\n") } };
+      await hooks["tool.execute.before"]({ tool: "task", sessionID: SID, callID: "c1" }, output);
+      return output;
+    };
+
+    it("logs an advisory for a fresh: new-task scope naming a live canonical artifact without refusing", async () => {
+      writeKd(`impl-M11-existing-name-${SID}-gen${GEN}.md`);
+      const output = await dispatchSwarm({
+        milestone: "M11",
+        scope: "Continuity: fresh: new-task. Execute milestone M11",
+        resultKd: `knowledge/impl-M11-dispatched-name-${SID}-gen${GEN}.md`,
+      });
+      expect(output.args.prompt, "the dispatch is rendered, not refused").toContain(
+        "Working-tree reconciliation first"
+      );
+      const log = readLog();
+      expect(log, "the gate record names the mismatch").toContain("CONTINUITY ADVISORY");
+      expect(log).toContain("fresh: new-task");
+      expect(log, "the canonical on-disk artifact is named").toContain(
+        `knowledge/impl-M11-existing-name-${SID}-gen${GEN}.md`
+      );
+    });
+
+    it("stays silent for a fresh: new-task scope when the canonical artifact is retired", async () => {
+      writeKd(`impl-M11-superseded-${SID}-gen${GEN}.md`, "status: superseded\nsuperseded_by: null");
+      writeKd(`impl-M12-abandoned-${SID}-gen${GEN}.md`, "status: abandoned\nsuperseded_by: null");
+      writeKd(
+        `impl-M13-superseded-by-${SID}-gen${GEN}.md`,
+        `status: draft\nsuperseded_by: knowledge/impl-M13-replacement-${SID}-gen${GEN}.md`
+      );
+      for (const milestone of ["M11", "M12", "M13"]) {
+        await dispatchSwarm({
+          milestone,
+          scope: `Continuity: fresh: new-task. Execute milestone ${milestone}`,
+          resultKd: `knowledge/impl-${milestone}-dispatch-${SID}-gen${GEN}.md`,
+        });
+      }
+      expect(readLog(), "retired artifacts are exempt from the advisory").not.toContain("CONTINUITY ADVISORY");
+    });
+
+    it("stays silent for a fresh: new-task scope when the canonical artifact is absent", async () => {
+      const output = await dispatchSwarm({
+        milestone: "M11",
+        scope: "Continuity: fresh: new-task. Execute milestone M11",
+        resultKd: `knowledge/impl-M11-absent-${SID}-gen${GEN}.md`,
+      });
+      expect(output.args.prompt).toContain("Working-tree reconciliation first");
+      expect(readLog()).not.toContain("CONTINUITY ADVISORY");
+    });
+
+    it("logs an advisory for a same continuity token with no live canonical artifact", async () => {
+      await dispatchSwarm({
+        milestone: "M11",
+        scope: "Continuity: same. Continue milestone M11",
+        resultKd: `knowledge/impl-M11-absent-${SID}-gen${GEN}.md`,
+      });
+      expect(readLog()).toContain("CONTINUITY ADVISORY");
+      expect(readLog()).toContain("`same`");
+    });
+
+    it("stays silent for a same continuity token when a live canonical artifact exists", async () => {
+      writeKd(`impl-M11-existing-name-${SID}-gen${GEN}.md`);
+      await dispatchSwarm({
+        milestone: "M11",
+        scope: "Continuity: same. Continue milestone M11",
+        resultKd: `knowledge/impl-M11-existing-name-${SID}-gen${GEN}.md`,
+      });
+      expect(readLog()).not.toContain("CONTINUITY ADVISORY");
+    });
+  });
+
   describe("Tool Doc Injection", () => {
     it("injects the delegation format with concrete examples and variable placeholders", async () => {
       const prompt = `AGENT: artisan
@@ -2490,6 +2617,126 @@ RESULT KD: knowledge/exploration-foo.md`;
         expect(appended).toContain("tool-definition-annotated: first 3 shown; further repeats collapsed");
       } finally {
         hooks.resetLogCollapse();
+      }
+    });
+  });
+
+  describe("Checkpoint Dispatch Surface", () => {
+    // A checkpoint dispatch runs mid-slice: the milestone's impl KD and its
+    // registry row are written after the checkpoint, so a template that scores
+    // the Committer against them names an artifact whose producer runs later in
+    // phase order. Each artifact a checkpoint template names carries the point
+    // where its producer writes it, and the scoring surface carries the
+    // checkpoint-time artifacts alone.
+    const CHECKPOINT_ARTIFACTS = [
+      { name: "commit payload", producedAt: "checkpoint" },
+      { name: "CHECKPOINT KD", producedAt: "checkpoint" },
+      { name: "impl KD", producedAt: "milestone close" },
+      { name: "registry row", producedAt: "milestone close" },
+    ];
+    const CHECKPOINT_TIME_ARTIFACTS = CHECKPOINT_ARTIFACTS.filter((entry) => entry.producedAt === "checkpoint").map(
+      (entry) => entry.name
+    );
+    const LATER_PRODUCED_ARTIFACTS = CHECKPOINT_ARTIFACTS.filter((entry) => entry.producedAt !== "checkpoint").map(
+      (entry) => entry.name
+    );
+
+    function renderedCheckpointTemplate() {
+      return JSON.parse(readFileSync(join(PLUGIN_TEMPLATES_DIR, "checkpoint.json"), "utf8")).template;
+    }
+
+    function templateSentences(template) {
+      return template.split(/(?<=\.)\s+/).filter(Boolean);
+    }
+
+    function scoringSurfaceSentence(template) {
+      return templateSentences(template).find((sentence) => /scoring surface/i.test(sentence)) || "";
+    }
+
+    function missingSurfaceArtifacts(template) {
+      const sentence = scoringSurfaceSentence(template).toLowerCase();
+      return CHECKPOINT_TIME_ARTIFACTS.filter((name) => !sentence.includes(name.toLowerCase()));
+    }
+
+    function laterArtifactsOnScoringSurface(template) {
+      const sentence = scoringSurfaceSentence(template).toLowerCase();
+      return LATER_PRODUCED_ARTIFACTS.filter((name) => sentence.includes(name.toLowerCase()));
+    }
+
+    it("scores the checkpoint dispatch against the commit payload and its own CHECKPOINT KD", () => {
+      const template = renderedCheckpointTemplate();
+      expect(scoringSurfaceSentence(template), "the template states its scoring surface").not.toBe("");
+      expect(missingSurfaceArtifacts(template), "the scoring surface names the checkpoint-time artifacts").toEqual([]);
+      expect(
+        laterArtifactsOnScoringSurface(template),
+        "the scoring surface names no artifact whose producer runs later in phase order"
+      ).toEqual([]);
+    });
+
+    it("states the later-produced artifacts settle after the checkpoint and their absence is expected", () => {
+      const template = renderedCheckpointTemplate();
+      expect(template, "the template states when the impl KD and the registry row are written").toContain(
+        "written after the checkpoint"
+      );
+      expect(template, "the template names absence at checkpoint time as the expected state").toContain("expected state");
+      expect(template, "the template admits a reopened milestone's impl KD as a context read").toContain(
+        "reopened milestone"
+      );
+    });
+
+    it("reds the retired scoring-surface sentence that named the later-produced artifacts", () => {
+      const retired = renderedCheckpointTemplate().replace(
+        /The scoring surface for this dispatch[^.]*\./,
+        "The impl KD plus the registry row are the scoring surface on disk."
+      );
+      expect(retired, "the retired sentence replaced the scoring-surface sentence").not.toContain(
+        "The scoring surface for this dispatch"
+      );
+      expect(laterArtifactsOnScoringSurface(retired), "the retired sentence reds the guard").toEqual(
+        LATER_PRODUCED_ARTIFACTS
+      );
+    });
+  });
+
+  describe("Swarm Fallback Fact Parity", () => {
+    // The in-code swarm fallback renders when the disk template fails to load,
+    // so its carrier sentence, continuity vocabulary and checkpoint dispatch
+    // sentence have to read the same in both. Whole-string equality would red
+    // on a legitimate prose edit the two sides reached by different words, so
+    // each fact is compared on its own.
+    const SWARM_FALLBACK_FACTS = [
+      "Apply the artifact-identity test in the loaded `kd-system` skill under its `## Artifact Identity Test` heading: that section holds the criterion that decides whether the dispatch targets an existing artifact or a new task.",
+      "`same`",
+      "`fresh: new-task`",
+      "`fresh: session-not-found`",
+      "`fresh: agent-resolution`",
+      "`fresh: quota-denied`",
+      "`fresh: unclassified`",
+      "After each plan step, dispatch the Committer in checkpoint mode with the checkpoint field set — this dispatch is unconditional and happens whether or not the scope above mentions checkpoint fields.",
+    ];
+
+    function swarmDiskBody() {
+      const disk = JSON.parse(readFileSync(join(PLUGIN_TEMPLATES_DIR, "swarm.json"), "utf8"));
+      const marker = "\n---\n\n";
+      return disk.template.slice(disk.template.indexOf(marker) + marker.length);
+    }
+
+    function missingSwarmFacts(body) {
+      return SWARM_FALLBACK_FACTS.filter((fact) => !body.includes(fact));
+    }
+
+    it("keeps the swarm fallback carrying the disk template's carrier, continuity and checkpoint facts", () => {
+      const diskBody = swarmDiskBody();
+      expect(diskBody, "the disk swarm template body is readable — an empty read makes the sweep vacuous").not.toBe("");
+      expect(missingSwarmFacts(diskBody), "the disk swarm template carries every fact").toEqual([]);
+      expect(missingSwarmFacts(hooks.defaultTemplates.swarm), "the swarm fallback carries every fact").toEqual([]);
+    });
+
+    it("reds a fallback that drops one fact the disk template carries", () => {
+      for (const fact of SWARM_FALLBACK_FACTS) {
+        const drifted = hooks.defaultTemplates.swarm.split(fact).join("");
+        expect(drifted, `the fallback must be replaceable to drop ${fact}`).not.toEqual(hooks.defaultTemplates.swarm);
+        expect(missingSwarmFacts(drifted), `dropping ${fact} reds the drift case`).toEqual([fact]);
       }
     });
   });

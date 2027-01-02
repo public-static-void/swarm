@@ -10,6 +10,9 @@ permissions:
   - action: read
     resource: "*"
     effect: allow
+  - action: read
+    resource: "knowledge/intent-*.md"
+    effect: allow
   - action: edit
     resource: "*"
     effect: allow
@@ -92,14 +95,8 @@ permissions:
     resource: "cp*"
     effect: allow
   - action: shell
-    resource: "mv*"
-    effect: ask
-  - action: shell
-    resource: "rm /tmp/opencode/*"
+    resource: "rm .swarm/tmp/*"
     effect: allow
-  - action: shell
-    resource: "rm*"
-    effect: ask
   - action: shell
     resource: "git status*"
     effect: allow
@@ -663,6 +660,8 @@ The gate extracts these fields from the prompt text and renders the checkpoint d
 
 The resume handle travels as the subagent call's `sessionID` argument: pass the prior call's `sessionID` to resume that instance, or omit the argument for a fresh one. The tool's use of the handle — resuming the invoked subagent session with its in-flight context and partial work — is harness-side; no prompt field carries a handle, and nothing in this layer writes a prompt value into the argument.
 
+Load the `kd-system` skill before the continuity choice, so the artifact-identity test is applied from the loaded skill.
+
 **Reuse the same instance** (pass the prior call's `sessionID`) when the re-dispatch targets the same artifact — same RESULT KD path, same milestone row, or same KD artifact amendment — including when the prior dispatch:
 
 - returned an empty result;
@@ -728,6 +727,10 @@ Proposed resolution: Review Committer logs, fix workspace state, or adjust permi
 - Detect tools and conventions dynamically from the project context
 - Every file you write must be complete and functional
 - Prefer `edit` and `read` tools over bash for file operations
+
+## Scratch Self-Cleanup
+
+Scratch lives in the workspace-relative `.swarm/tmp/` directory. Remove the residue your work leaves there after use through the role's scoped removal grant (`rm .swarm/tmp/*`), so the directory outlives the scratch it held.
 
 ## Context Marker
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, beforeAll, afterAll } from "vitest";
 import { basename, dirname, join } from "path";
 import { tmpdir } from "os";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { fileURLToPath } from "url";
 
 // Plugin debug channel destination — a per-run temp dir bound through the
@@ -518,6 +518,46 @@ describe("Knowledge-Gate Plugin", () => {
       await expect(runBefore("write", "guard-pass", {})).resolves.toBeUndefined();
     });
 
+    it("refuses write and edit through a symlink outside the store pointing into it", async () => {
+      await setSessionAgent("guard-symlink", "artisan");
+      const outsideDir = join(tempRoot, "symlink-outside");
+      mkdirSync(outsideDir, { recursive: true });
+      const linkDir = join(outsideDir, "linked-issues");
+      symlinkSync(ISSUES_DIR, linkDir, "dir");
+      const target = join(linkDir, "issue-104.md");
+
+      for (const tool of ["write", "edit"]) {
+        const error = await captureRejection(runBefore(tool, "guard-symlink", { filePath: target }));
+        expect(error, `symlinked store target via ${tool}`).toBeTruthy();
+        expect(error.message).toContain(target);
+        expect(error.message).toContain("issue store");
+        expect(error.message).toContain("Habit Builder");
+        expect(error.message).toContain("EVOLVE");
+        expect(error.message).toContain("issue_*");
+      }
+    });
+
+    it("refuses a memory-store symlink file outside the store and leaves the store bytes unchanged", async () => {
+      await setSessionAgent("guard-symlink-memory", "artisan");
+      const outsideDir = join(tempRoot, "symlink-outside-memory");
+      mkdirSync(outsideDir, { recursive: true });
+      const storeFile = join(MEMORY_DIR, "entry-001.json");
+      writeFileSync(storeFile, "{\"sentinel\":true}");
+      const linkFile = join(outsideDir, "entry-001.json");
+      symlinkSync(storeFile, linkFile, "file");
+
+      const error = await captureRejection(
+        runBefore("write", "guard-symlink-memory", { filePath: linkFile })
+      );
+      expect(error).toBeTruthy();
+      expect(error.message).toContain(linkFile);
+      expect(error.message).toContain("memory store");
+      expect(error.message).toContain("Scribe");
+      expect(error.message).toContain("EXTRACT");
+      expect(error.message).toContain("memory_*");
+      expect(readFileSync(storeFile, "utf8")).toBe("{\"sentinel\":true}");
+    });
+
     it("wires the V2 execute.before tool hook to the same guard", async () => {
       const toolHooks = [];
       const sessionHooks = [];
@@ -892,10 +932,61 @@ Body`;
 
         const hint = intentHint(output);
         expect(hint).toBeTruthy();
-        expect(hint).toContain("- [swarm/ISSUE-002] (medium) Format check issue — assigned to inspector");
+        expect(hint).toContain("- [swarm/ISSUE-002] (medium) Format check issue — assigned to inspector — disposition: none [recommended by: none]");
         // No phase state for this session: the snapshot lands, the directive
         // stays suppressed because the phase is unknown.
         expect(hint).not.toContain("Triage Notes");
+      });
+
+      it("carries the disposition and recommendation provenance beside the title on one line", async () => {
+        writeEntries(ISSUES_DIR, [
+          addIssueFile(6, {
+            severity: "medium",
+            title: "Disposition item",
+            assigned_to: "habit-builder",
+            recommended_by: "user",
+            recommendation: "Fix the gate login first"
+          })
+        ]);
+
+        const output = { system: [] };
+        await hooks["experimental.chat.system.transform"](
+          { sessionID: "test-session", agent: "overseer" },
+          output
+        );
+
+        const hint = intentHint(output);
+        // The suffix rides the same single line as the title; the marker line
+        // keeps counting the injected issue lines.
+        expect(hint).toContain("<!-- issues-snapshot v1: 2 open, stable order -->");
+        const itemLines = hint.split("\n").filter(l => l.includes("Disposition item"));
+        expect(itemLines).toContain(
+          "- [swarm/ISSUE-006] (medium) Disposition item — assigned to habit-builder — disposition: Fix the gate login first [recommended by: user]"
+        );
+        expect(itemLines.every(l => l.includes(" — disposition: Fix the gate login first [recommended by: user]"))).toBe(true);
+      });
+
+      it("includes the disposition suffix in the habit-builder EVOLVE summary", async () => {
+        writeEntries(ISSUES_DIR, [
+          addIssueFile(7, {
+            severity: "low",
+            title: "Habit disposition item",
+            assigned_to: "habit-builder",
+            recommended_by: "user",
+            recommendation: "Close after review"
+          })
+        ]);
+
+        const output = { system: [] };
+        await hooks["experimental.chat.system.transform"](
+          { sessionID: "test-session", agent: "habit-builder" },
+          output
+        );
+
+        const closeHint = output.system.find(s => s.includes("Open issues detected"));
+        expect(closeHint).toContain(
+          "- [swarm/ISSUE-007] (low) Habit disposition item — assigned to habit-builder — disposition: Close after review [recommended by: user]"
+        );
       });
 
       it("emits the directive at INTENT and omits it at a non-INTENT phase", async () => {
@@ -1015,7 +1106,7 @@ Body`;
 
         const hint = intentHint(output);
         expect(hint).toBeTruthy();
-        expect(hint).toContain("— assigned to unassigned");
+        expect(hint).toContain("— assigned to unassigned — disposition: none [recommended by: none]");
       });
 
       it("injects issues ordered by severity rank and ascending numeric id", async () => {
@@ -1044,16 +1135,16 @@ Body`;
         // Workspace-aware: config dir scans swarm+generic only (2 stores),
         // so each issue appears twice, interleaved within each severity group.
         expect(issueLines).toEqual([
-          "- [swarm/ISSUE-002] (high) High A — assigned to habit-builder",
-          "- [generic/ISSUE-002] (high) High A — assigned to habit-builder",
-          "- [swarm/ISSUE-004] (high) High B — assigned to habit-builder",
-          "- [generic/ISSUE-004] (high) High B — assigned to habit-builder",
-          "- [swarm/ISSUE-003] (medium) Medium C — assigned to habit-builder",
-          "- [generic/ISSUE-003] (medium) Medium C — assigned to habit-builder",
-          "- [swarm/ISSUE-001] (low) Low D — assigned to habit-builder",
-          "- [generic/ISSUE-001] (low) Low D — assigned to habit-builder",
-          "- [swarm/ISSUE-005] (low) Low E — assigned to habit-builder",
-          "- [generic/ISSUE-005] (low) Low E — assigned to habit-builder"
+          "- [swarm/ISSUE-002] (high) High A — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [generic/ISSUE-002] (high) High A — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [swarm/ISSUE-004] (high) High B — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [generic/ISSUE-004] (high) High B — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [swarm/ISSUE-003] (medium) Medium C — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [generic/ISSUE-003] (medium) Medium C — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [swarm/ISSUE-001] (low) Low D — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [generic/ISSUE-001] (low) Low D — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [swarm/ISSUE-005] (low) Low E — assigned to habit-builder — disposition: none [recommended by: none]",
+          "- [generic/ISSUE-005] (low) Low E — assigned to habit-builder — disposition: none [recommended by: none]"
         ]);
       });
     });
@@ -1175,7 +1266,7 @@ Body`;
         expect(lines).toHaveLength(4);
         expect(hint).toContain("Inspector item");
         expect(hint).toContain("Ownerless item");
-        expect(hint).toContain("— assigned to unassigned");
+        expect(hint).toContain("— assigned to unassigned — disposition: none [recommended by: none]");
         expect(hint).not.toContain("Permission item");
         expect(hint).not.toContain("Harness item");
       });
@@ -1388,7 +1479,7 @@ Body`;
         const closeHint = output.system.find(s => s.includes("Open issues detected"));
         expect(closeHint).toBeTruthy();
         // [scope/id] line format, Close Issues step intact, resolved excluded
-        expect(closeHint).toContain("- [swarm/ISSUE-001] (medium) Open issue A — assigned to habit-builder");
+        expect(closeHint).toContain("- [swarm/ISSUE-001] (medium) Open issue A — assigned to habit-builder — disposition: none [recommended by: none]");
         expect(closeHint).toContain("Close Issues");
         expect(closeHint).not.toContain("Closed issue B");
         // The marker line is overseer-only — never in the EVOLVE block
@@ -2226,6 +2317,57 @@ Body`;
       expect(result.id).toBe(7);
       expect(existsSync(join(ISSUES_DIR, "issue-7.md"))).toBe(true);
     });
+
+    it("rejects an unknown issue key by name with no file written", async () => {
+      const result = await hooks.tool.issue_write.execute(
+        { issue: issueFor({ body: "Heading-only content that would be dropped" }) },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      );
+      const parsed = JSON.parse(result);
+      expect(parsed.error).toContain("body");
+      expect(parsed.error).toContain("Unknown issue key");
+      expect(readdirSync(ISSUES_DIR).filter(f => f.startsWith("issue-"))).toHaveLength(0);
+    });
+
+    it("declares recommended_by and recommendation in the issue write and update schemas", () => {
+      const issueProps = hooks.tool.issue_write.args.properties.issue.properties;
+      expect(issueProps.recommended_by).toBeTruthy();
+      expect(issueProps.recommendation).toBeTruthy();
+      expect(hooks.tool.issue_write.args.properties.issue.additionalProperties).toBe(false);
+      const changesProps = hooks.tool.issue_update.args.properties.changes.properties;
+      expect(changesProps.recommended_by).toBeTruthy();
+      expect(changesProps.recommendation).toBeTruthy();
+    });
+
+    it("persists recommended_by and recommendation to frontmatter and parses them back", async () => {
+      const recommendation = "Keep the store open until the host classifies the failure.";
+      const result = await hooks.tool.issue_write.execute(
+        { issue: issueFor({ recommended_by: "user", recommendation }) },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      );
+      expect(JSON.parse(result).error).toBeUndefined();
+      const raw = readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8");
+      expect(raw).toMatch(/^recommended_by: user$/m);
+      expect(raw).toContain(`recommendation: ${JSON.stringify(recommendation)}`);
+      const parsed = hooks.parseIssueFile(raw, "issue-1.md");
+      expect(parsed.recommended_by).toBe("user");
+      expect(parsed.recommendation).toBe(recommendation);
+      const read = JSON.parse(await hooks.tool.issue_read.execute(
+        { id: 1, scope: "swarm" },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(read.recommended_by).toBe("user");
+      expect(read.recommendation).toBe(recommendation);
+    });
+
+    it("rejects an invalid recommended_by value with no file written", async () => {
+      const result = await hooks.tool.issue_write.execute(
+        { issue: issueFor({ recommended_by: "agent:robot" }) },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      );
+      expect(JSON.parse(result).error).toContain("recommended_by");
+      expect(readdirSync(ISSUES_DIR).filter(f => f.startsWith("issue-"))).toHaveLength(0);
+    });
   });
 
   describe("issue_update tool (registered execute)", () => {
@@ -2362,6 +2504,84 @@ Body`;
       );
       const raw = readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8");
       expect(raw).toContain("pathfinder");
+    });
+
+    it("updates severity and the frontmatter change is visible through issue_read", async () => {
+      await seedIssue(1);
+      const result = JSON.parse(await hooks.tool.issue_update.execute(
+        { id: 1, scope: "swarm", changes: { severity: "low" } },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(result.error).toBeUndefined();
+      const raw = readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8");
+      expect(raw).toMatch(/^severity: low$/m);
+      const read = JSON.parse(await hooks.tool.issue_read.execute(
+        { id: 1, scope: "swarm" },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(read.severity).toBe("low");
+    });
+
+    it("rejects an invalid severity value with no file modified", async () => {
+      await seedIssue(1);
+      const before = readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8");
+      const result = await hooks.tool.issue_update.execute(
+        { id: 1, scope: "swarm", changes: { severity: "critical" } },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      );
+      expect(JSON.parse(result).error).toContain("severity");
+      expect(readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8")).toBe(before);
+    });
+
+    it("updates tags through the derived mutable field set", async () => {
+      await seedIssue(1);
+      const result = JSON.parse(await hooks.tool.issue_update.execute(
+        { id: 1, scope: "swarm", changes: { tags: ["issue", "schema"] } },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(result.error).toBeUndefined();
+      const raw = readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8");
+      expect(raw).toMatch(/^tags: \[issue, schema\]$/m);
+      const read = JSON.parse(await hooks.tool.issue_read.execute(
+        { id: 1, scope: "swarm" },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(read.tags).toEqual(["issue", "schema"]);
+    });
+
+    it("updates recommended_by and recommendation and exposes them through issue_read", async () => {
+      await seedIssue(1);
+      const recommendation = "Verify the fix in the review KD.";
+      const result = JSON.parse(await hooks.tool.issue_update.execute(
+        { id: 1, scope: "swarm", changes: { recommended_by: "agent:artisan", recommendation } },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(result.error).toBeUndefined();
+      const raw = readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8");
+      expect(raw).toMatch(/^recommended_by: agent:artisan$/m);
+      expect(raw).toContain(`recommendation: ${JSON.stringify(recommendation)}`);
+      const read = JSON.parse(await hooks.tool.issue_read.execute(
+        { id: 1, scope: "swarm" },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(read.recommended_by).toBe("agent:artisan");
+      expect(read.recommendation).toBe(recommendation);
+    });
+
+    it("rejects an invalid recommended_by or a multiline recommendation with no file modified", async () => {
+      await seedIssue(1);
+      const before = readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8");
+      const badBy = JSON.parse(await hooks.tool.issue_update.execute(
+        { id: 1, scope: "swarm", changes: { recommended_by: "agent:robot" } },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(badBy.error).toContain("recommended_by");
+      const badLine = JSON.parse(await hooks.tool.issue_update.execute(
+        { id: 1, scope: "swarm", changes: { recommendation: "line one\nline two" } },
+        { agent: "habit-builder", sessionID: "hb-session" }
+      ));
+      expect(badLine.error).toContain("recommendation");
+      expect(readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8")).toBe(before);
     });
 
     describe("append_section channel", () => {
@@ -2653,14 +2873,14 @@ Body`;
       expect(typeof hooks.tool.issue_read.execute).toBe("function");
     });
 
-    it("advertises the curator set at both registration sites", async () => {
-      expect(hooks.tool.issue_read.description).not.toContain("Any agent may read");
-      expect(hooks.tool.issue_read.description).toContain("Habit Builder");
+    it("advertises agent-role admission at both registration sites", async () => {
+      expect(hooks.tool.issue_read.description).toContain("Every agent role may read");
+      expect(hooks.tool.issue_read.description).toContain("non-agent callers are refused");
 
       const output = { description: "orig", parameters: { type: "object", properties: {} } };
       await hooks["tool.definition"]({ toolID: "issue_read" }, output);
-      expect(output.description).not.toContain("Any agent may read");
-      expect(output.description).toContain("Habit Builder");
+      expect(output.description).toContain("Every agent role may read");
+      expect(output.description).toContain("non-agent callers are refused");
     });
 
     it("returns the full issue content for a Habit Builder caller", async () => {
@@ -2686,33 +2906,77 @@ Body`;
       expect(parsed.body).toContain("## Acceptance Criteria");
     });
 
-    it("refuses a non-curator caller and returns no issue content", async () => {
+    it("refuses a non-agent caller and returns no issue content", async () => {
       await seedIssue(2);
       const result = await hooks.tool.issue_read.execute(
         { id: 2, scope: "swarm" },
-        { agent: "artisan", sessionID: "artisan-session" }
+        { agent: "visitor", sessionID: "visitor-session" }
       );
       const parsed = JSON.parse(result);
       // The refusal names both the caller and the store it asked for.
-      expect(parsed.error).toContain("artisan");
+      expect(parsed.error).toContain("visitor");
       expect(parsed.error).toContain("swarm");
       expect(parsed.title).toBeUndefined();
       expect(parsed.body).toBeUndefined();
     });
 
-    it("refuses a non-curator before the existence check, so ids cannot be probed", async () => {
+    it("refuses a non-agent caller before the existence check, so ids cannot be probed", async () => {
       await seedIssue(11);
       const absent = JSON.parse(await hooks.tool.issue_read.execute(
         { id: 999, scope: "swarm" },
-        { agent: "artisan", sessionID: "artisan-session" }
+        { agent: "visitor", sessionID: "visitor-session" }
       ));
       const present = JSON.parse(await hooks.tool.issue_read.execute(
         { id: 11, scope: "swarm" },
-        { agent: "artisan", sessionID: "artisan-session" }
+        { agent: "visitor", sessionID: "visitor-session" }
       ));
       // Present and absent ids are indistinguishable: the refusal lands first.
       expect(absent.error).toBe(present.error);
       expect(absent.error).not.toContain("not found");
+    });
+
+    it("admits every agent role through issue_read", async () => {
+      await seedIssue(1);
+      const roles = [
+        "overseer", "scribe", "analyzer", "artisan", "inspector",
+        "committer", "explorer", "pathfinder", "spec-weaver", "habit-builder"
+      ];
+      for (const role of roles) {
+        const parsed = JSON.parse(await hooks.tool.issue_read.execute(
+          { id: 1, scope: "swarm" },
+          { agent: role, sessionID: `${role}-session` }
+        ));
+        expect(parsed.error, `${role} is admitted`).toBeUndefined();
+        expect(parsed.title, `${role} reads the issue`).toBe("Read seed 1");
+      }
+    });
+
+    it("leaves issue_write, issue_update and issue_move curator-only for every other agent role", async () => {
+      await seedIssue(1);
+      const roles = [
+        "overseer", "scribe", "analyzer", "artisan", "inspector",
+        "committer", "explorer", "pathfinder", "spec-weaver"
+      ];
+      for (const role of roles) {
+        const writeRefusal = JSON.parse(await hooks.tool.issue_write.execute(
+          { issue: { title: "Refused", severity: "low", created: "2026-08-16", session: "ses_test", scope: "swarm" } },
+          { agent: role, sessionID: `${role}-session` }
+        ));
+        expect(writeRefusal.error, `${role} cannot write`).toBe(`Only Habit Builder agent has permission to write issues. Called by: ${role}`);
+        const updateRefusal = JSON.parse(await hooks.tool.issue_update.execute(
+          { id: 1, scope: "swarm", changes: { status: "resolved" } },
+          { agent: role, sessionID: `${role}-session` }
+        ));
+        expect(updateRefusal.error, `${role} cannot update`).toBe(`Only Habit Builder agent has permission to update issues. Called by: ${role}`);
+        const moveRefusal = JSON.parse(await hooks.tool.issue_move.execute(
+          { id: 1, from_scope: "swarm", to_scope: "project" },
+          { agent: role, sessionID: `${role}-session` }
+        ));
+        expect(moveRefusal.error, `${role} cannot move`).toBe(`Only Habit Builder has permission to move issues. Called by: ${role}`);
+      }
+      // The refused writes leave the seeded record untouched and add no file.
+      expect(readFileSync(join(ISSUES_DIR, "issue-1.md"), "utf8")).toMatch(/^status: open$/m);
+      expect(readdirSync(ISSUES_DIR).filter(f => f.startsWith("issue-"))).toEqual(["issue-1.md"]);
     });
 
     it("records one always-on ISSUE_READ_REFUSED line for a repeated identical refusal", async () => {
@@ -2724,7 +2988,7 @@ Body`;
         for (let i = 0; i < 2; i++) {
           await hooks.tool.issue_read.execute(
             { id: 7, scope: "generic" },
-            { agent: "scribe", sessionID: "scribe-session" }
+            { agent: "visitor", sessionID: "visitor-session" }
           );
         }
         const appended = readFileSync(KG_TEMP_LOG_FILE, "utf8").slice(before.length);
@@ -2732,7 +2996,7 @@ Body`;
         // Always-on: the line lands with DEBUG off, and the dedupe key keeps a
         // repeated identical call to one line.
         expect(refusalLines).toHaveLength(1);
-        expect(refusalLines[0]).toContain("agent=scribe");
+        expect(refusalLines[0]).toContain("agent=visitor");
         expect(refusalLines[0]).toContain("store=generic");
       } finally {
         if (priorDebug === undefined) delete process.env.KNOWLEDGE_GATE_DEBUG;

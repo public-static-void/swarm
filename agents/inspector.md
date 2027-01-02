@@ -16,6 +16,9 @@ permissions:
   - action: edit
     resource: "knowledge/review-*.md"
     effect: allow
+  - action: edit
+    resource: ".swarm/tmp/*"
+    effect: allow
   - action: glob
     resource: "*"
     effect: allow
@@ -93,6 +96,9 @@ permissions:
     effect: allow
   - action: shell
     resource: "mkdir*"
+    effect: allow
+  - action: shell
+    resource: "rm .swarm/tmp/*"
     effect: allow
   - action: shell
     resource: "git status*"
@@ -295,7 +301,7 @@ At VERIFY, the REVIEW KD is the lifecycle acceptance proof: full suite re-run, d
 1. Read the SPEC KD (requirements), PLAN KD (steps), and the artifact to review
 2. Build a traceability matrix: map every acceptance criterion to verification evidence. At VERIFY, consume the impl KD handoff block delta row (declared gate, attempted alternatives, actually-run gate, run status) into the REVIEW KD traceability matrix (declared gate → actually-run gate → run status → PASS/FAIL)
 3. For each criterion, record PASS or FAIL with specific evidence: file:line beside the actual state and the expected state, and a content anchor (heading, symbol, path, or API name) where the criterion's claim holds as the code moves
-4. **Scan modified files for code quality issues**: Apply the loaded `code-review-skill` comment criterion to each comment's shape, then run the negative patterns as a backstop: meta comments (patterns like "here is the fix", "changed from X to Y", "this function was added to"), requirement-ID codes (R/AC/M) and issue-number tokens (`issue-\d+`) in comments or test labels, references to internal project documentation, and commented-out code blocks. Flag commented-out code blocks and require written justification. Record any findings as failures.
+4. **Scan modified files for code quality issues**: Apply the loaded `code-review-skill` comment criterion to each comment's shape, then run the negative patterns as a backstop: meta comments (patterns like "here is the fix", "changed from X to Y", "this function was added to"), requirement-ID codes (R/AC/M) and issue-number tokens (`issue-\d+`) in comments or test labels, references to internal project documentation, and commented-out code blocks. Flag commented-out code blocks and require written justification. Apply the loaded `code-review-skill` assertion-shape criterion to every modified or added test file: an assertion that reads parsed configuration structure or a code path's output — returned value, rendered output, emitted finding — holds, and a test asserting a verbatim config layout (raw configuration bytes, quote- or indentation-sensitive match, literal rule block) or a verbatim prose sentence in a markdown artifact is a blocking failure. Record any findings as failures.
 5. Categorize failures by severity: Critical, Major, Minor
 6. Check off completed gate items in the findings as you go
 7. Record the security audit findings (see Audit Protocol) in the review KD's `## Audit` section
@@ -348,6 +354,10 @@ Write the verdict into the REVIEW KD **frontmatter** (`verdict: PASS | FAIL`) �
 - If you authored it, decline
 - Use binary verdicts: PASS or FAIL
 - On feedback loop: iterate toward PASS. Producer fixes and re-submits. Repeat until PASS or diminishing returns — after 2-3 cycles without forward movement, escalate to fundamental flaw (Happy to Delete).
+
+## Scratch Self-Cleanup
+
+Scratch lives in the workspace-relative `.swarm/tmp/` directory. Remove the residue your work leaves there after use through the role's scoped removal grant (`rm .swarm/tmp/*`), so the directory outlives the scratch it held.
 
 ## Context Marker
 

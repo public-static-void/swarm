@@ -587,6 +587,39 @@ function cleanupLifecycleKDs(sessionID, generation = 0) {
   return stale.length;
 }
 
+// Removes the children of the workspace scratch directory at lifecycle end so a
+// finished lifecycle leaves no scratch residue behind. The workspace root is the
+// parent of the knowledge dir — the same seam every lifecycle-end cleanup
+// resolves through — so the target stays workspace-relative and no path outside
+// the project is reachable. Children only: the `.swarm/tmp/` directory itself
+// survives because `skills/committer-preflight/SKILL.md` checks that it exists,
+// and deleting it would hand the next lifecycle a missing scratch surface.
+// A missing directory returns 0 rather than throwing, and every removal failure
+// is logged through debug so the REPORT phase reset never blocks on cleanup.
+// Returns the count of removed children.
+function cleanupScratchDir(sessionID) {
+  const workspaceRoot = dirname(getKnowledgeDir(sessionID));
+  const target = join(workspaceRoot, ".swarm", "tmp");
+  let entries = [];
+  try {
+    entries = readdirSync(target);
+  } catch (e) {
+    debug(`cleanupScratchDir: scratch dir not found for session ${sessionID} — nothing to clean`);
+    return 0;
+  }
+  let removed = 0;
+  for (const entry of entries) {
+    try {
+      rmSync(join(target, entry), { recursive: true, force: true });
+      removed += 1;
+    } catch (e) {
+      debug(`cleanupScratchDir: failed to remove ${entry}: ${e.message}`);
+    }
+  }
+  debug(`Cleanup of ${removed} scratch entries for session ${sessionID}`);
+  return removed;
+}
+
 // Parses a single phase reference (number 1-12 or case-insensitive phase name)
 // into a phase number. Returns null when the reference is not a valid phase.
 function parseSinglePhaseArg(arg) {
@@ -1392,10 +1425,13 @@ const EVIDENCE_LANDED_STATE = "evidence-landed";
 // given state chain (e.g. ["assigned", "in-progress"]) on a SWARM dispatch.
 // Only the machine-readable `## Milestone States` YAML block is rewritten — the
 // human-readable Milestone Details table stays untouched. A row already at the
-// final state is left alone (idempotent). `evidence-landed` is admissible while
-// work is being done (the write-hook settle); `checked-off` is admissible only
-// from `in-progress` or the settled `evidence-landed` state, so a
-// pending/assigned/failed row is rejected with invalid-transition. Row
+// final state is left alone (idempotent). `evidence-landed` is admissible from
+// every pre-evidence working state (`in-progress`, `assigned`, `pending`),
+// because a row whose dispatch write missed the flip still recovers when its
+// milestone-scoped impl KD lands — the settle path stays its one writer.
+// `checked-off` is admissible only from `in-progress` or the settled
+// `evidence-landed` state, so a pending/assigned/failed row is rejected with
+// invalid-transition. Row
 // matching is case-insensitive (impl KDs may carry any casing for the milestone
 // token) and the replacement preserves the registry row's own casing.
 // The write is atomic (tmp + fsync + rename) so a crash mid-write can never
@@ -1424,15 +1460,16 @@ function updateMilestoneRegistry(sessionID, sessionPhaseMap, milestoneId, states
   if (current === finalState) {
     return { ok: true, path: located.path, changed: false };
   }
-  // The evidence settle writes `evidence-landed`: admitted only while work is
-  // being done (assigned/pending/failed/in-progress rows) or as an idempotent
-  // re-settle of a row that already reached or passed the evidence state. A
-  // checked-off row is completion-recorded, so the evidence writer never
-  // re-opens it — the reopen path carries opts.reopen and targets the
-  // pre-evidence state.
+  // The evidence settle writes `evidence-landed`: admitted while work is being
+  // done (in-progress rows) and from the source states a missed dispatch write
+  // leaves behind (pending/assigned), or as an idempotent re-settle of a row
+  // that already reached or passed the evidence state. A checked-off row is
+  // completion-recorded, so the evidence writer never re-opens it — the reopen
+  // path carries opts.reopen and targets the pre-evidence state.
   if (finalState === EVIDENCE_LANDED_STATE) {
-    if (current === "in-progress") {
-      // the ordinary settle: live evidence on a row being worked
+    if (current === "in-progress" || current === "pending" || current === "assigned") {
+      // the ordinary settle: live evidence on a row being worked, or one whose
+      // dispatch write missed the flip out of pending/assigned
     } else if (current === "checked-off" || current === EVIDENCE_LANDED_STATE) {
       return { ok: true, path: located.path, changed: false };
     } else {
@@ -1650,6 +1687,35 @@ function frontmatterSpan(content) {
   return { bom, text, body: match[1], bodyStart, bodyEnd: bodyStart + match[1].length };
 }
 
+// The advance floor: a KD body sits after the closing frontmatter fence, and a
+// heading is the minimum structure such a body carries. A frontmatter-only file
+// is not a finished artifact — accepting its presence would let a declaration
+// alone walk a lifecycle forward. Each clause names its own refusal so a
+// stranded phase shows which part of the body was missing.
+function evaluateBodyCompleteness(content) {
+  if (typeof content !== "string" || content.trim().length === 0) {
+    return { complete: false, reason: "empty-content" };
+  }
+  const span = frontmatterSpan(content);
+  if (!span) return { complete: false, reason: "unparsable-frontmatter" };
+  const afterFence = span.text.slice(span.bodyEnd).replace(/^[ \t]*\r?\n---[ \t]*(?:\r?\n|$)/, "");
+  if (afterFence.trim().length === 0) return { complete: false, reason: "empty-body" };
+  if (!/^[ \t]*#{1,6}[ \t]+\S/m.test(afterFence)) return { complete: false, reason: "no-heading" };
+  return { complete: true, reason: null };
+}
+
+// File-level wrapper for the advance floor: an unreadable artifact is not
+// evidence, so a read failure fails closed under its own reason.
+function artifactBodyCompleteness(knowledgeDir, filename) {
+  let content;
+  try {
+    content = readFileSync(join(knowledgeDir, filename), "utf8");
+  } catch (_) {
+    return { complete: false, reason: "unreadable" };
+  }
+  return evaluateBodyCompleteness(content);
+}
+
 // Normalizes one declared value: drop a trailing `#` comment, trim, strip a
 // surrounding quote pair, lowercase. A value that is empty after this is
 // indistinguishable from an omitted status.
@@ -1809,7 +1875,19 @@ function isLiveMilestoneEvidence(knowledgeDir, filename, sessionID, milestoneId,
   const prefix = `impl-${milestoneId}-`;
   if (!filename.toLowerCase().startsWith(prefix.toLowerCase())) return false;
   if (!matchesSessionKDPinnedGeneration(filename, sessionID, generation)) return false;
-  return isLiveEvidenceFile(knowledgeDir, filename);
+  if (!isLiveEvidenceFile(knowledgeDir, filename)) return false;
+  // A declared impl KD with no body is a declaration, not evidence: the row
+  // keeps waiting until the artifact carries its content.
+  const completeness = artifactBodyCompleteness(knowledgeDir, filename);
+  if (!completeness.complete) {
+    gateRecordEvent("EVIDENCE_BODY_INCOMPLETE", [
+      ["path", join(knowledgeDir, filename)],
+      ["milestone", milestoneId],
+      ["reason", completeness.reason]
+    ], `impl KD ${filename} is not complete evidence (${completeness.reason}) — its milestone row receives no evidence from it`, `EVIDENCE_BODY_INCOMPLETE|${join(knowledgeDir, filename)}|r:${completeness.reason}`);
+    return false;
+  }
+  return true;
 }
 
 // Fail-closed readability gate for the pinned evidence path: a file whose
@@ -2171,9 +2249,13 @@ function settleStampClearForArtifact(sessionID, sessionPhaseMap, { dir, base, mi
     settleStampDeclined(rowId || "unknown", base, artifactDir, "not-cited-artifact", transport);
     return { settled: false, reason: "not-cited-artifact" };
   }
-  // (1) Only a reopened row has a stamp to clear.
+  // (1) A row that has not reached the evidence state has a stamp to clear:
+  // the reopened row sits at `in-progress`, and a row whose dispatch write
+  // missed the flip sits at `pending`/`assigned`. Settled, completed and
+  // failed rows stay outside the source set.
   const state = rowId ? readMilestoneState(sessionID, sessionPhaseMap, rowId) : null;
-  if (state !== "in-progress") {
+  const preEvidence = state === "in-progress" || state === "pending" || state === "assigned";
+  if (!preEvidence) {
     settleStampDeclined(rowId || "unknown", base, artifactDir, "not-in-progress", transport);
     return { settled: false, reason: "not-in-progress" };
   }
@@ -2330,15 +2412,31 @@ function settleMilestoneEvidence(sessionID, sessionPhaseMap, milestoneId) {
 
 // The sole writer of `checked-off`: the VERIFY verdict-PASS gate
 // outcome's commit promotes every settled evidence row as part of committing
-// VERIFY→EXTRACT. The promotion is recorded per row under the kept CHECKOFF
-// token; a promotion-side line here is the completion record, so it carries the
-// verdict as its cause.
+// VERIFY→EXTRACT. A row whose dispatch write missed the flip out of
+// `pending`/`assigned` (or one still reading `in-progress`) completes through
+// the same chain when its live milestone-scoped impl KD sits on disk: the
+// promotion settles it to `evidence-landed` through the one writer and then
+// records completion, so a PASS leaves no evidence-backed row behind. The
+// promotion is recorded per row under the kept CHECKOFF token; a promotion-side
+// line here is the completion record, so it carries the verdict as its cause.
 function promoteEvidenceRowsOnVerdictPass(sessionID, sessionPhaseMap, reviewFile) {
   const registry = readMilestoneRegistry(sessionID, sessionPhaseMap);
   if (!registry) return 0;
   let promoted = 0;
   for (const row of registry.rows) {
-    if (row.state !== EVIDENCE_LANDED_STATE) continue;
+    if (row.state === "pending" || row.state === "assigned" || row.state === "in-progress") {
+      // The settle path owns the step into evidence-landed; the verdict commit
+      // walks the same writer so a missed dispatch flip never strands the row.
+      // Live on-disk evidence is the precondition for that settle step.
+      if (findMilestoneImplKD(sessionID, sessionPhaseMap, row.id) === null) continue;
+      const settled = settleMilestoneEvidence(sessionID, sessionPhaseMap, row.id);
+      if (!settled.ok) {
+        gateRecord(`AUTO_CHECKOFF_FAILED: milestone ${row.id} (verdict PASS settle) — ${settled.reason} promoted=false`);
+        continue;
+      }
+    } else if (row.state !== EVIDENCE_LANDED_STATE) {
+      continue;
+    }
     const result = updateMilestoneRegistry(sessionID, sessionPhaseMap, row.id, ["checked-off"]);
     if (result.ok && result.changed) {
       promoted++;
@@ -3566,7 +3664,13 @@ const WALK_MECHANISMS = Object.freeze({
   EVIDENCE: "evidence",
   SAFETY_FORCE_ADVANCE: "safety-force-advance",
   REDISPATCHES_CAP: "redispatches-cap",
-  PENDING_VERIFICATION_TIMEOUT: "pending-verification-timeout"
+  PENDING_VERIFICATION_TIMEOUT: "pending-verification-timeout",
+  // The `/phase` command commits or clears a walk itself, so the four
+  // commit-path records (the three `WALK_CLEARED` clear sites and the
+  // `/phase`-to-REPORT `WALK_COMPLETE`) name the operator's override token.
+  // Naming them `evidence` would claim a KD read the command never made;
+  // omitting the field would split the `WALK_*` reader contract.
+  PHASE_OVERRIDE: "phase-override"
 });
 
 // The counter field each safety mechanism records — the number its trigger
@@ -3637,6 +3741,21 @@ function walkSafetyProvenance(mechanism, counterValue) {
     evidenceMtime: "none",
     anchor: "none",
     counter: { field: WALK_MECHANISM_COUNTERS[mechanism], value: counterValue }
+  };
+}
+
+// Provenance for a `/phase` commit-path record. The command moved or cleared
+// the walk itself, so no KD was accepted: `mechanism` names the override and
+// the evidence fields stay `none`. `anchor` carries the walk marker's `since`
+// where one was in force, because that is the anchor the commit superseded;
+// a record with no marker anchor to name keeps `none` rather than borrowing a
+// neighbouring value.
+function walkOverrideProvenance(anchor) {
+  return {
+    mechanism: WALK_MECHANISMS.PHASE_OVERRIDE,
+    evidence: "none",
+    evidenceMtime: "none",
+    anchor: typeof anchor === "number" ? Math.floor(anchor) : "none"
   };
 }
 
@@ -3782,6 +3901,7 @@ function enterPhase(sessionPhaseMap, sessionID, phase) {
 export const CLEANUP_REJECTION_REASONS = Object.freeze({
   MISSING: "missing",
   UNPARSABLE: "unparsable",
+  INCOMPLETE_BODY: "incomplete-body",
   WRONG_TYPE: "wrong-type",
   WRONG_SESSION: "wrong-session",
   WRONG_GENERATION: "wrong-generation"
@@ -3797,7 +3917,8 @@ export const CLEANUP_REJECTION_REASONS = Object.freeze({
 //
 // Reasons: `missing` (no cleanup artifact for this session at all),
 // `wrong-generation` (only another generation's artifact exists),
-// `unparsable` (no leading frontmatter block), `wrong-type`, `wrong-session`,
+// `unparsable` (no leading frontmatter block), `incomplete-body` (a declaration
+// with no body beyond the fence), `wrong-type`, `wrong-session`,
 // all taken from CLEANUP_REJECTION_REASONS above.
 // Returns { ok, reason, filename, path, generation, fileGeneration }; `path` is
 // the artifact's own path, or the expected pattern when nothing matched.
@@ -3854,6 +3975,12 @@ function evaluateCleanupArtifact(sessionID, sessionPhaseMap) {
     const frontmatter = typeof content === "string" ? content.match(/^---\r?\n([\s\S]*?)\r?\n---/) : null;
     if (!frontmatter) {
       firstFailure = firstFailure || verdict(false, CLEANUP_REJECTION_REASONS.UNPARSABLE, filename, path);
+      continue;
+    }
+    // Identity fields declare the artifact; the body is what the REPORT reader
+    // consumes. A declaration alone does not close the lifecycle.
+    if (!evaluateBodyCompleteness(content).complete) {
+      firstFailure = firstFailure || verdict(false, CLEANUP_REJECTION_REASONS.INCOMPLETE_BODY, filename, path);
       continue;
     }
     const field = (name) => {
@@ -3953,9 +4080,17 @@ function checkDiskAdvancement(sessionID, phase, sessionPhaseMap, swarmDispatchCo
   const generation = getActiveLifecycleGeneration(sessionPhaseMap, sessionID);
   const lookupSIDs = getKDLookupSIDs(sessionPhaseMap, sessionID);
   const sessionFiles = [];
+  const incompleteFiles = [];
   for (const f of files) {
     if (matchesSessionKDForSession(f, sessionPhaseMap, sessionID, generation)) {
-      sessionFiles.push(f);
+      // A declared artifact whose body never arrived cannot satisfy a phase:
+      // presence of the frontmatter fence alone is what this floor refuses.
+      const completeness = artifactBodyCompleteness(knowledgeDir, f);
+      if (completeness.complete) {
+        sessionFiles.push(f);
+      } else {
+        incompleteFiles.push({ file: f, reason: completeness.reason });
+      }
     } else if (lookupSIDs.some(sid => f.endsWith(`-${sid}.md`) || f.includes(`-${sid}-gen`))) {
       // Same session but different generation — stale prior-lifecycle KD.
       // Recorded on the always-on channel alongside the debug narration: a
@@ -3975,6 +4110,21 @@ function checkDiskAdvancement(sessionID, phase, sessionPhaseMap, swarmDispatchCo
       ], `KD ${f} carries generation ${fileGen}, not the active lifecycle's ${generation} — the walk skips it, so it cannot advance this phase`, `GEN_MISMATCH_SKIP|s:${sessionID}|a:${f}|fg:${fileGen}|ag:${generation}`);
       debug(`Skipped KD ${f}: generation mismatch (file=${fileGen}, current=${generation})`);
     }
+  }
+
+  // A discarded artifact is recorded always-on: a lifecycle parked because its
+  // artifact has no body must show which file and which clause refused it,
+  // without the debug flag. The key carries file and reason, so one artifact
+  // logs once however often the walk runs.
+  for (const { file, reason } of incompleteFiles) {
+    gateRecordEvent("ARTIFACT_BODY_INCOMPLETE", [
+      ["session", sessionID],
+      ["phase", getPhaseName(phase)],
+      ["file", file],
+      ["reason", reason],
+      ["promoted", "false"]
+    ], `artifact ${file} is not complete (${reason}) — presence alone does not advance ${getPhaseName(phase)}; write the artifact in one pass with a body that carries its headings and content`, `ARTIFACT_BODY_INCOMPLETE|${sessionID}|a:${file}|r:${reason}`);
+    debug(`Skipped KD ${file}: incomplete body (${reason})`);
   }
 
   // DECOMPOSE has no single-prefix pattern — its dual-KD gate is handled below.
@@ -5110,10 +5260,11 @@ async function protocolGateServer(input, options) {
     // When the artisan writes its milestone-scoped impl KD,
     // advance that milestone to checked-off in the parent lifecycle's registry.
     // The impl KD on disk IS the verifiable evidence of completion — the
-    // SWARM→VERIFY gate reads it back via checkMilestoneCheckedOff. Only a row
-    // in-progress in the registry can complete; the parent session and
-    // generation come from the filename + on-disk state, never from in-memory
-    // session state alone.
+    // SWARM→VERIFY gate reads it back via checkMilestoneCheckedOff. The settle
+    // admits every pre-evidence working state (pending/assigned/in-progress),
+    // so a row whose dispatch write missed the flip still recovers; the parent
+    // session and generation come from the filename + on-disk state, never
+    // from in-memory session state alone.
     // RESTART REQUIRED: plugins load once per opencode process —
     // changes to this check-off path and its loud diagnostics take effect
     // only after opencode restarts.
@@ -5586,7 +5737,8 @@ async function protocolGateServer(input, options) {
               ["reason", "explicit"],
               ["from", String(currentPhase)],
               ["to", String(safePoint.phase)],
-              ["queue", `[${marker.phases.join(",")}]`]
+              ["queue", `[${marker.phases.join(",")}]`],
+              ...walkProvenanceFields({ provenance: walkOverrideProvenance(marker.since) })
             ], "wedged-queue-rollback");
             recordPhaseOverride(sessionPhaseMap, sessionID, { at, from: currentPhase, wedgedHop: marker.phases[0], rolledBackTo: wedgeError.safePoint });
             saveState(sessionID);
@@ -5603,7 +5755,8 @@ async function protocolGateServer(input, options) {
             ["reason", "explicit"],
             ["from", String(currentPhase)],
             ["to", String(currentPhase)],
-            ["queue", `[${(Array.isArray(marker?.phases) ? marker.phases : [marker?.phase]).filter(v => typeof v === "number").join(",")}]`]
+            ["queue", `[${(Array.isArray(marker?.phases) ? marker.phases : [marker?.phase]).filter(v => typeof v === "number").join(",")}]`],
+            ...walkProvenanceFields({ provenance: walkOverrideProvenance(marker?.since) })
           ]);
           recordPhaseOverride(sessionPhaseMap, sessionID, { at, from: currentPhase, to: currentPhase, cleared: true, ...(generationSuffix !== null ? { gen: generationSuffix } : {}) });
           saveState(sessionID);
@@ -5708,7 +5861,8 @@ async function protocolGateServer(input, options) {
           ["reason", "replaced"],
           ["from", String(prevPhase)],
           ["to", String(n)],
-          ["queue", `[${(Array.isArray(replaced?.phases) ? replaced.phases : [replaced?.phase]).filter(v => typeof v === "number").join(",")}]`]
+          ["queue", `[${(Array.isArray(replaced?.phases) ? replaced.phases : [replaced?.phase]).filter(v => typeof v === "number").join(",")}]`],
+          ...walkProvenanceFields({ provenance: walkOverrideProvenance(replaced?.since) })
         ]);
       }
       const since = Date.now();
@@ -5750,7 +5904,8 @@ async function protocolGateServer(input, options) {
         gateRecordEvent("WALK_COMPLETE", [
           ["session", sessionID],
           ["terminal", "REPORT"],
-          ["kind", isMulti ? "hop" : "pin"]
+          ["kind", isMulti ? "hop" : "pin"],
+          ...walkProvenanceFields({ provenance: walkOverrideProvenance(since) })
         ]);
         debug(`WALK_COMPLETE: session ${sessionID} reached terminal REPORT by /phase commit`);
       }
@@ -6350,6 +6505,12 @@ async function protocolGateServer(input, options) {
           } catch (e) {
             debug(`cleanupLifecycleKDs error for session ${sessionID}: ${e.message}`);
           }
+          // Scratch residue of the ending lifecycle goes with its KDs.
+          try {
+            cleanupScratchDir(sessionID);
+          } catch (e) {
+            debug(`cleanupScratchDir error for session ${sessionID}: ${e.message}`);
+          }
           phase = STATES.INTENT;
           phaseName = getPhaseName(phase);
         }
@@ -6538,6 +6699,12 @@ async function protocolGateServer(input, options) {
             cleanupLifecycleKDs(sessionID, currentGen);
           } catch (e) {
             debug(`cleanupLifecycleKDs error for session ${sessionID}: ${e.message}`);
+          }
+          // Scratch residue of the ending lifecycle goes with its KDs.
+          try {
+            cleanupScratchDir(sessionID);
+          } catch (e) {
+            debug(`cleanupScratchDir error for session ${sessionID}: ${e.message}`);
           }
           phase = STATES.INTENT;
           phaseName = getPhaseName(phase);
@@ -7215,6 +7382,7 @@ if (!(await advanceFromDiskEvidence(sessionID))) {
       // a zero count regardless of prior hook calls in the same process.
       resetLogCollapse,
       cleanupLifecycleKDs,
+      cleanupScratchDir,
       preCleanupHook,
       extractCorrectionSections,
       extractMilestoneIdFromPrompt,

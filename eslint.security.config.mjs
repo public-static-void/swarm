@@ -1,82 +1,11 @@
 // eslint.security.config.mjs — SAST baseline for the rules layer.
 // eslint-plugin-security's recommended rules are warn-level, so warnings are scan
-// findings and only errors block. The rules-layer check enforces positive framing:
-// behavioral prose states the expected action; limiter words are reserved for
-// structural enforcement layers (plugins, permissions, lint rules).
+// findings and only errors block. The prose guards below police process-workflow
+// markers and metadata comments; behavioral wording is judged by the property
+// criteria in the review skill, so no word-list rule is wired here. The
+// assertion-shape guard is structural too: it reads the literal operand's line
+// breaks, never its words.
 import security from 'eslint-plugin-security'
-
-// ── prohibition-lexicon over the rules layer ──────────────────────────────────
-// Scans AGENTS.md, agents/, and skills instruction sections for limiter
-// words that contradict "Point the Target". Limiters in structural layers
-// (permission-deny rules, plugin guard text) stay outside this scan's scope.
-const LEXICON = [
-  /\bdo not\b/i,
-  /\bdon't\b/i,
-  /\bavoid\b/i,
-  /\bnever\b/i,
-  /\balways\b/i,
-  /\bmust not\b/i,
-  /\bmustn't\b/i,
-  /\bnot permitted\b/i,
-  /\bnot allowed\b/i,
-]
-// "only" as a standalone word — compound suffixes (SWARM-only, HTTPS-only,
-// --ff-only) are workflow-meta tokens, not limiter usage.
-const ONLY = /(?<![\w-])only\b/i
-
-// Workflow-meta boilerplate lines that legitimately describe generation scoping.
-const LINE_ALLOWLIST = [/^\s*<!-- GENERATION: .*-->$/]
-
-function findFirstLimiter(line) {
-  let best = null
-  for (const pattern of [...LEXICON, ONLY]) {
-    const match = pattern.exec(line)
-    if (match && (!best || match.index < best.index)) {
-      best = { word: match[0].trim(), index: match.index }
-    }
-  }
-  return best
-}
-
-const prohibitionLexicon = {
-  meta: {
-    type: 'problem',
-    docs: { description: 'Reject limiter words in behavioral rules prose' },
-    messages: {
-      limiter:
-        'Limiter word "{{word}}" in behavioral prose — state the expected action instead (limiters belong to structural enforcement layers).',
-    },
-  },
-  create(context) {
-    const lines = context.sourceCode.lines
-    return {
-      Program() {
-        // Skip leading YAML frontmatter (--- ... ---).
-        let start = 0
-        if (lines.length > 0 && lines[0].trim() === '---') {
-          for (let i = 1; i < lines.length; i++) {
-            if (lines[i].trim() === '---') {
-              start = i + 1
-              break
-            }
-          }
-        }
-        for (let lineIndex = start; lineIndex < lines.length; lineIndex++) {
-          const line = lines[lineIndex]
-          if (LINE_ALLOWLIST.some((pattern) => pattern.test(line))) continue
-          const hit = findFirstLimiter(line)
-          if (hit) {
-            context.report({
-              loc: { line: lineIndex + 1, column: hit.index },
-              messageId: 'limiter',
-              data: { word: hit.word },
-            })
-          }
-        }
-      },
-    }
-  },
-}
 
 // Minimal text parser: ESLint needs a parse result; the rule reads source lines
 // directly, so an empty Program with source-tracking metadata suffices.
@@ -97,13 +26,6 @@ const textParser = {
       visitorKeys: { Program: [] },
     }
   },
-}
-
-const rulesLayerConfig = {
-  files: ['AGENTS.md', 'agents/**/*.md', 'skills/**/*.md'],
-  languageOptions: { parser: textParser },
-  plugins: { 'rules-layer': { rules: { 'prohibition-lexicon': prohibitionLexicon } } },
-  rules: { 'rules-layer/prohibition-lexicon': 'error' },
 }
 
 // ── no-meta-marker: purge regression guard ───────────────────────────────────
@@ -202,6 +124,64 @@ const sourceMetaMarkerConfig = {
   files: ['plugins/**/*.js', 'tests/**/*.js'],
   plugins: { 'meta-marker': { rules: { 'no-meta-marker': noMetaMarker } } },
   rules: { 'meta-marker/no-meta-marker': 'error' },
+}
+
+// ── no-verbatim-assertion: structural assertion-shape backstop ───────────────
+// Flags an inline string-literal expected operand that carries a line break
+// (a literal newline or a \n escape) passed to `.toContain` or `.toMatch`.
+// The rule reads the AST call shape rather than the literal's words: a lexical
+// detector would repeat the retired word-list failure and flag computed output,
+// so variables, rendered output, array members and regex literals stay
+// unflagged. Backstop only — a literal held in a variable is out of reach.
+const VERBATIM_ASSERTION_MATCHERS = new Set(['toContain', 'toMatch'])
+
+const noVerbatimAssertion = {
+  meta: {
+    type: 'problem',
+    docs: {
+      description:
+        'Reject inline multi-line string literals as expected operands of toContain and toMatch',
+    },
+    messages: {
+      verbatim:
+        'String literal expected operand spans lines — assert parsed structure or computed output instead of passing a literal block to .{{matcher}}().',
+    },
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const callee = node.callee
+        if (!callee || callee.type !== 'MemberExpression') return
+        let matcher = null
+        if (callee.computed) {
+          if (
+            callee.property &&
+            callee.property.type === 'Literal' &&
+            typeof callee.property.value === 'string'
+          ) {
+            matcher = callee.property.value
+          }
+        } else if (callee.property && callee.property.type === 'Identifier') {
+          matcher = callee.property.name
+        }
+        if (!VERBATIM_ASSERTION_MATCHERS.has(matcher)) return
+        const expected = node.arguments[0]
+        if (!expected || expected.type !== 'Literal' || typeof expected.value !== 'string') return
+        if (!/\r|\n/.test(expected.value)) return
+        context.report({
+          node: expected,
+          messageId: 'verbatim',
+          data: { matcher },
+        })
+      },
+    }
+  },
+}
+
+const assertionShapeConfig = {
+  files: ['tests/**/*.js'],
+  plugins: { 'assertion-shape': { rules: { 'no-verbatim-assertion': noVerbatimAssertion } } },
+  rules: { 'assertion-shape/no-verbatim-assertion': 'error' },
 }
 
 // ── no-meta-marker-prose: docs-surface extension ─────────────────────────────
@@ -318,10 +298,10 @@ const metadataCommentConfig = {
 
 export default [
   security.configs.recommended,
-  rulesLayerConfig,
   sourceMetaMarkerConfig,
+  assertionShapeConfig,
   proseMetaMarkerConfig,
   metadataCommentConfig,
 ]
 
-export { noMetaMarker, noMetaMarkerProse, noMetadataComment }
+export { noMetaMarker, noMetaMarkerProse, noMetadataComment, noVerbatimAssertion }
